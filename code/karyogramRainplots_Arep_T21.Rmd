@@ -1,0 +1,993 @@
+---
+title: "karyogramRainplots_Arep_T21"
+author: "Pankti Gosar"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r, warning=F, message=F}
+library(fst)
+library(plotly)
+library(GenomicRanges)
+library(GenomicFeatures)
+library(ggrepel)
+library(readr)
+setwd("/Users/panktigosar/UMass Medical School Dropbox/Pankti Gosar/Common/Users/Pankti/mouse_brain_bulk/code2")
+source("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/Functions/load.gene.rows.R") # loads selected gene intermediate rows
+# source("~/Dropbox (UMass Medical School)/Common/Users/Pankti/scRNA-seq/functions/functions_for_karyogram_graph.R")
+# top_DEGs_1 <- read_csv("../data/DEGsArepVsT21.csv")
+```
+
+
+```{r, warning=F}
+mm39 <- read_fst("~/Dropbox (UMass Medical School)/Common/Users/Eric L/RNAseq/Commonly used files and functions/mm39.fst") # Chromosome Information
+# gtf <- rtracklayer::import.gff("../data/Mus_musculus.GRCm39.114_wH21-Arep.gtf", format = "gtf")
+# gtf <- as.data.frame(gtf)
+gtf <- read_fst("../data/Mus_musculus.GRCm39.114_wH21q-Arep.fst")
+gtf <- gtf[, c("seqnames", "start", "end", "width", "strand", "gene_id", "gene_name", "type")]
+
+# top_DEGs_1 <- read.csv("../reports/Arep-T21_sigGenes.csv")
+```
+
+
+```{r, warning=F, Chr10}
+chr10_sig <- top_DEGs_1[top_DEGs_1$Chr %in% "10", ]
+chr10Genes <- chr10_sig[chr10_sig$orth == "orth", ]$gene_name
+chr10_genes <- gtf[gtf$seqnames %in% "10",]
+chr10_genes <- data.frame(chr10_genes)
+target <- c(chr10_genes$ gene_name)
+colnames(chr10_genes) <- c("seqnames", "start", "end", "width", "strand", "Geneid", "gene_name", "type")
+chr10 <- merge(chr10_sig, chr10_genes, by = c("Geneid", "gene_name"))
+chr10 <- chr10[, c("Geneid", "organ", "gene_name",  "Chr",  "org",  "orth",  "logFC",  "logCPM",  "PValue",  "F",  "FDR",  "sig",  "start",  "end",  "width",  "strand")]
+
+colrs <- unique(mm39$color)
+names(colrs) <- unique(mm39$gieStain)
+col <- ifelse(chr10$sig %in% "sig", "red", "lightblue")
+names(col) <- unique(chr10$sig)
+show_genes <- length(unique(chr10$ gene_name))
+chr10$ymin <- min(chr10$logFC) - 0.1
+chr10$ymax <- min(chr10$logFC) - 0.2
+genes_to_label  <- c(chr10$ gene_name, "DYRK1A", "VPS26C", "APP")
+
+p_i <-
+  ggplot() +
+  geom_rect(data = mm39[mm39$chr == "chr10",], aes(xmin = start, xmax = end, ymin = min(chr10$logFC) - 0.1 - ymin, ymax = min(chr10$logFC) - 0.2 - ymax,
+                            fill = gieStain, group = gieStain),
+            show.legend = F, color = "black") +
+  scale_fill_manual(values = colrs) +
+  geom_linerange(data = chr10, aes(x = (start + end)/2,  # Midpoint of start & end
+                                       ymin = 0,  # Bottom extension
+                                       ymax = logFC),  # Top extension
+                 color = "grey70", size = 0.8) +
+  # new_scale_fill() + 
+  geom_point(data = chr10, aes(x = (start + end)/2,
+                                   y = logFC,
+                                   size = logCPM,
+                                   text = paste("Gene: ", gene_name,
+                                                "<br>Log fold Change: ", round(logFC, 3),
+                                                "<br>FDR: ", round(FDR, 3), 
+                                                ""),
+                                   colour = orth),
+             alpha = 0.5, show.legend = F
+  ) +
+  geom_label_repel(data = chr10 %>% filter( gene_name %in% genes_to_label),
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label =  gene_name),
+                   # fill = ifelse(sig == "sig", "red", "white")),
+                   size = 4,
+                   point.padding = 0.2,
+                   segment.color = "black") +
+  ggtitle("Rainplot - Chromosome 10") +
+  # Force remove x-axis labels and ticks
+  scale_x_continuous(expand = c(0, 0), breaks = NULL) + # No ticks or labels
+  theme(
+    axis.title.x = element_blank(),  # Remove axis title
+    axis.text.x = element_blank(),   # Remove axis text
+    axis.ticks.x = element_blank(),  # Remove axis ticks
+    axis.line.x = element_blank()    # Remove axis line
+  ) +
+  theme_minimal()
+
+p_i
+# ggsave(plot = p_i, filename = "~/Dropbox (UMass Medical School)/Common/Users/Pankti/mouse_brain_bulk/reports/chr10ArepvsT21_Karyogram_rainPlot.png", limitsize = F, dpi = 600, bg = NULL, width = 10, height = 8)
+p_i_plotly <- ggplotly(p_i, tooltip = "text")
+# htmlwidgets::saveWidget(p_i_plotly, "~/Dropbox (UMass Medical School)/Common/Users/Pankti/mouse_brain_bulk/reports/chr10ArepvsT21_Karyogram_rainPlot.html")
+# p_i_plotly
+```
+
+
+```{r, warning=F, Chr16}
+chr16_sig <- top_DEGs_1[top_DEGs_1$Chr %in% "16", ]
+chr16Genes <- chr16_sig[chr16_sig$orth == "orth", ]$gene_name
+chr16_genes <- gtf[gtf$seqnames %in% "16",]
+chr16_genes <- data.frame(chr16_genes)
+target <- c(chr16_genes$ gene_name)
+colnames(chr16_genes) <- c("seqnames", "start", "end", "width", "strand", "Geneid", "gene_name", "type")
+chr16 <- merge(chr16_sig, chr16_genes, by = c("Geneid", "gene_name"))
+chr16 <- chr16[, c("Geneid", "organ", "gene_name",  "Chr",  "org",  "orth",  "logFC",  "logCPM",  "PValue",  "F",  "FDR",  "sig",  "start",  "end",  "width",  "strand")]
+
+colrs <- unique(mm39$color)
+names(colrs) <- unique(mm39$gieStain)
+col <- ifelse(chr16$sig %in% "sig", "red", "lightblue")
+names(col) <- unique(chr16$sig)
+show_genes <- length(unique(chr16$gene_name))
+chr16$ymin <- min(chr16$logFC) - 0.1
+chr16$ymax <- min(chr16$logFC) - 0.2
+genes_to_label  <- c(chr16$ gene_name, "DYRK1A", "VPS26C", "APP")
+
+p_i <-
+  ggplot() +
+  geom_rect(data = mm39[mm39$chr == "chr16",], aes(xmin = start, xmax = end, ymin = min(chr16$logFC) - 0.1 - ymin, ymax = min(chr16$logFC) - 0.2 - ymax,
+                            fill = gieStain, group = gieStain),
+            show.legend = F, color = "black") +
+  scale_fill_manual(values = colrs) +
+  geom_linerange(data = chr16, aes(x = (start + end)/2,  # Midpoint of start & end
+                                       ymin = 0,  # Bottom extension
+                                       ymax = logFC),  # Top extension
+                 color = "grey70", size = 0.8) +
+  # new_scale_fill() + 
+  geom_point(data = chr16, aes(x = (start + end)/2,
+                                   y = logFC,
+                                   size = logCPM,
+                                   text = paste("Gene: ", gene_name,
+                                                "<br>Log fold Change: ", round(logFC, 3),
+                                                "<br>FDR: ", round(FDR, 3), 
+                                                ""),
+                                   colour = orth),
+             alpha = 0.5, show.legend = F
+  ) +
+  geom_label_repel(data = chr16 %>% filter( gene_name %in% genes_to_label),
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label =  gene_name),
+                   # fill = ifelse(sig == "sig", "red", "white")),
+                   size = 4,
+                   point.padding = 0.2,
+                   segment.color = "black") +
+  ggtitle("Rainplot - Chromosome 16") +
+  # Force remove x-axis labels and ticks
+  scale_x_continuous(expand = c(0, 0), breaks = NULL) + # No ticks or labels
+  theme(
+    axis.title.x = element_blank(),  # Remove axis title
+    axis.text.x = element_blank(),   # Remove axis text
+    axis.ticks.x = element_blank(),  # Remove axis ticks
+    axis.line.x = element_blank()    # Remove axis line
+  ) +
+  theme_minimal()
+
+p_i
+# ggsave(plot = p_i, filename = "~/Dropbox (UMass Medical School)/Common/Users/Pankti/mouse_brain_bulk/reports/chr16ArepvsT21_Karyogram_rainPlot.png", limitsize = F, dpi = 600, bg = NULL, width = 10, height = 8)
+# p_i_plotly <- ggplotly(p_i, tooltip = "text")
+# # htmlwidgets::saveWidget(p_i_plotly, "~/Dropbox (UMass Medical School)/Common/Users/Pankti/mouse_brain_bulk/reports/chr16ArepvsT21_Karyogram_rainPlot.html")
+# p_i_plotly
+```
+
+```{r, warning=F, Chr17}
+chr17_sig <- top_DEGs_1[top_DEGs_1$Chr %in% "17", ]
+chr17Genes <- chr17_sig[chr17_sig$orth == "orth", ]$gene_name
+chr17_genes <- gtf[gtf$seqnames %in% "17",]
+chr17_genes <- data.frame(chr17_genes)
+target <- c(chr17_genes$ gene_name)
+colnames(chr17_genes) <- c("seqnames", "start", "end", "width", "strand", "Geneid", "gene_name", "type")
+chr17 <- merge(chr17_sig, chr17_genes, by = c("Geneid", "gene_name"))
+chr17 <- chr17[, c("Geneid", "organ", "gene_name",  "Chr",  "org",  "orth",  "logFC",  "logCPM",  "PValue",  "F",  "FDR",  "sig",  "start",  "end",  "width",  "strand")]
+
+colrs <- unique(mm39$color)
+names(colrs) <- unique(mm39$gieStain)
+col <- ifelse(chr17$sig %in% "sig", "red", "lightblue")
+names(col) <- unique(chr17$sig)
+show_genes <- length(unique(chr17$ gene_name))
+chr17$ymin <- min(chr17$logFC) - 0.1
+chr17$ymax <- min(chr17$logFC) - 0.2
+genes_to_label  <- c(chr17$ gene_name, "DYRK1A", "VPS26C", "APP")
+
+p_i <-
+  ggplot() +
+  geom_rect(data = mm39[mm39$chr == "chr17",], aes(xmin = start, xmax = end, ymin = min(chr17$logFC) - 0.1 - ymin, ymax = min(chr17$logFC) - 0.2 - ymax,
+                            fill = gieStain, group = gieStain),
+            show.legend = F, color = "black") +
+  scale_fill_manual(values = colrs) +
+  geom_linerange(data = chr17, aes(x = (start + end)/2,  # Midpoint of start & end
+                                       ymin = 0,  # Bottom extension
+                                       ymax = logFC),  # Top extension
+                 color = "grey70", size = 0.8) +
+  # new_scale_fill() + 
+  geom_point(data = chr17, aes(x = (start + end)/2,
+                                   y = logFC,
+                                   size = logCPM,
+                                   text = paste("Gene: ", gene_name,
+                                                "<br>Log fold Change: ", round(logFC, 3),
+                                                "<br>FDR: ", round(FDR, 3), 
+                                                ""),
+                                   colour = orth),
+             alpha = 0.5, show.legend = F
+  ) +
+  geom_label_repel(data = chr17 %>% filter( gene_name %in% genes_to_label),
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label =  gene_name),
+                   # fill = ifelse(sig == "sig", "red", "white")),
+                   size = 4,
+                   point.padding = 0.2,
+                   segment.color = "black") +
+  ggtitle("Rainplot - Chromosome 17") +
+  # Force remove x-axis labels and ticks
+  scale_x_continuous(expand = c(0, 0), breaks = NULL) + # No ticks or labels
+  theme(
+    axis.title.x = element_blank(),  # Remove axis title
+    axis.text.x = element_blank(),   # Remove axis text
+    axis.ticks.x = element_blank(),  # Remove axis ticks
+    axis.line.x = element_blank()    # Remove axis line
+  ) +
+  theme_minimal()
+
+p_i
+# ggsave(plot = p_i, filename = "~/Dropbox (UMass Medical School)/Common/Users/Pankti/mouse_brain_bulk/reports/chr17ArepvsT21_Karyogram_rainPlot.png", limitsize = F, dpi = 600, bg = NULL, width = 10, height = 8)
+# p_i_plotly <- ggplotly(p_i, tooltip = "text")
+# # htmlwidgets::saveWidget(p_i_plotly, "~/Dropbox (UMass Medical School)/Common/Users/Pankti/mouse_brain_bulk/reports/chr17ArepvsT21_Karyogram_rainPlot.html")
+# p_i_plotly
+```
+
+```{r, warning=F, Chr21}
+chr21_sig <- top_DEGs_1[top_DEGs_1$org %in% "Hs", ]
+chr21Genes <- c("ATP5O", "TTC3", "HMGN1", "ATP5J", "PCP4", "DSCAM", "PRMT2", "CSTB", "MORC3", "CXADR","NDUFV3", "NRIP1")
+path <- "~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files"
+fsti <- as.data.frame(read.fst("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/fsti.fst")) # for genome build
+# gene_tab <- read.fst("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/gene_name_tab3.fst")
+hg <- read.fst("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/hg_total.fst") # Genome build HG19 + HG38
+hg <- hg[hg$hg %in% "hg38", ]
+setwd("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files")
+file <- "~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/fsti2.fst"
+chromo <- read_fst(file)
+chromo <- chromo[chromo$source %in% "iPSC2", ]
+chromo$chr2 <- paste0("chr", chromo$chr)
+hgx <-  hg[hg$chr %in% chromo$chr2, ]
+
+# restrict chromosome graph to ranges
+source("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/Functions/modify.fsti2.R")
+for_karyo <- modify.fsti2(chromo, y_start = 0.05)
+chr21arep_t21hs <- top_DEGs_1[top_DEGs_1$org %in% "Hs",]
+# #getting list of Chr 21 genes
+chr21_genes <- gtf[gtf$seqnames %in% "21", ]
+chr21_genes <- data.frame(chr21_genes)
+colnames(chr21_genes) <- c("seqnames", "start", "end", "width", "strand", "Geneid", "gene_name", "type")
+chr21 <- merge(chr21arep_t21hs, chr21_genes, by = "Geneid")
+
+colrs <- unique(hg$color)
+names(colrs) <- unique(hg$gieStain)
+col <- ifelse(chr21$sig %in% "sig", "red", "lightblue")
+names(col) <- unique(chr21$sig)
+show_genes <- length(unique(chr21$ gene_name))
+genes_to_label  <- c(chr21$ gene_name, "DYRK1A", "VPS26C", "APP")
+p_i <-
+  ggplot() +
+  geom_rect(data = hgx[hgx$chr %in% "chr21", ], aes(xmin = start, xmax = end, ymin = min(chr21$logFC) - 0.1 - ymin, ymax = min(chr21$logFC) - 0.2 - ymax,
+                            fill = gieStain, group = gieStain),
+            show.legend = F, color = "black") +
+  scale_fill_manual(values = colrs) +
+  geom_linerange(data = chr21, aes(x = (start + end)/2,  # Midpoint of start & end
+                                       ymin = 0,  # Bottom extension
+                                       ymax = logFC),  # Top extension
+                 color = "grey70", size = 0.8) +
+  geom_point(data = chr21, aes(x = (start + end)/2,
+                                   y = logFC,
+                                   size = logCPM,
+                                   text = paste("Gene: ",  gene_name.x,
+                                                "<br>Log fold Change: ", round(logFC, 3),
+                                                "<br>FDR: ", round(FDR, 3), 
+                                                ""),
+                                   colour = sig),
+             alpha = 0.5
+  ) +
+  geom_label_repel(data = chr21 %>% filter(gene_name.x %in% genes_to_label),
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label =  gene_name.x),
+                   # fill = ifelse(sig == "sig", "red", "white")),
+                   size = 4,
+                   point.padding = 0.2,
+                   segment.color = "black") +
+  
+  # Force remove x-axis labels and ticks
+  scale_x_continuous(expand = c(0, 0), breaks = NULL) + # No ticks or labels
+  theme(
+    axis.title.x = element_blank(),  # Remove axis title
+    axis.text.x = element_blank(),   # Remove axis text
+    axis.ticks.x = element_blank(),  # Remove axis ticks
+    axis.line.x = element_blank()    # Remove axis line
+  ) +
+  ggtitle("Karyogram Rain plot Mouse Brain Arep Vs T21 - Chromosome Human 21") +
+  theme_minimal()
+
+p_i
+# ggsave(plot = p_i, filename = "~/Dropbox (UMass Medical School)/Common/Users/Pankti/mouse_brain_bulk/reports/chr21ArepvsT21_Karyogram_rainPlot.png", limitsize = F, dpi = 600, bg = NULL, width = 10, height = 8)
+# p_i_plotly <- ggplotly(p_i, tooltip = "text")
+# # htmlwidgets::saveWidget(p_i_plotly, "~/Dropbox (UMass Medical School)/Common/Users/Pankti/mouse_brain_bulk/reports/chr21ArepvsT21_brain_Karyogram_rainPlot.html")
+# p_i_plotly
+```
+
+
+<!-- ```{r} -->
+<!-- library(karyoploteR) -->
+<!-- kp <- plotKaryotype(genome="mm10", chromosomes="chr16") -->
+<!-- kp -->
+<!-- kpDataBackground(kp) -->
+<!-- kpLines(kp, chr="chr16", x=positions, y=medians, col="blue") -->
+<!-- ``` -->
+
+
+```{r, warning=F, Chr21SigOnly}
+chr21_sig <- top_DEGs_1[top_DEGs_1$org %in% "Hs" & top_DEGs_1$FDR <= 0.2, ]
+chr21Genes <- c("ATP5O", "TTC3", "HMGN1", "ATP5J", "PCP4", "DSCAM", "PRMT2", "CSTB", "MORC3", "CXADR","NDUFV3", "NRIP1")
+path <- "~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files"
+fsti <- as.data.frame(read.fst("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/fsti.fst")) # for genome build
+# gene_tab <- read.fst("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/gene_name_tab3.fst")
+hg <- read.fst("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/hg_total.fst") # Genome build HG19 + HG38
+hg <- hg[hg$hg %in% "hg38", ]
+setwd("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files")
+file <- "~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/fsti2.fst"
+chromo <- read_fst(file)
+chromo <- chromo[chromo$source %in% "iPSC2", ]
+chromo$chr2 <- paste0("chr", chromo$chr)
+hgx <-  hg[hg$chr %in% chromo$chr2, ]
+
+# restrict chromosome graph to ranges
+source("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/Functions/modify.fsti2.R")
+for_karyo <- modify.fsti2(chromo, y_start = 0.05)
+chr21arep_t21hs <- top_DEGs_1[top_DEGs_1$org %in% "Hs" & top_DEGs_1$FDR <= 0.2,]
+# #getting list of Chr 21 genes
+chr21_genes <- gtf[gtf$seqnames %in% "21", ]
+chr21_genes <- data.frame(chr21_genes)
+colnames(chr21_genes) <- c("seqnames", "start", "end", "width", "strand", "Geneid", " gene_name", "type")
+chr21 <- merge(chr21arep_t21hs, chr21_genes, by = "Geneid")
+chr21$sig <- ifelse(chr21$FDR <= 0.1, "signi", "lessSig")
+colrs <- unique(hg$color)
+names(colrs) <- unique(hg$gieStain)
+
+col <- ifelse(chr21$sig %in% "signi", "red", "lightblue")
+names(col) <- unique(chr21$sig)
+show_genes <- length(unique(chr21$ gene_name))
+genes_to_label  <- unique(chr21arep_t21hs$gene_name)
+# p_i <-
+  ggplot() +
+  geom_rect(data = hgx[hgx$chr %in% "chr21", ], aes(xmin = start, xmax = end, ymin = min(chr21$logFC) - 0.1 - ymin, ymax = min(chr21$logFC) - 0.2 - ymax,
+                            fill = gieStain, group = gieStain),
+            show.legend = F, color = "black") +
+  scale_fill_manual(values = colrs) +
+  geom_linerange(data = chr21, aes(x = (start + end)/2,  # Midpoint of start & end
+                                       ymin = 0,  # Bottom extension
+                                       ymax = logFC),  # Top extension
+                 color = "grey70", size = 0.8) +
+  geom_point(data = chr21, aes(x = (start + end)/2,
+                                   y = logFC,
+                                   size = logCPM,
+                                   text = paste("Gene: ",  gene_name,
+                                                "<br>Log fold Change: ", round(logFC, 3),
+                                                "<br>FDR: ", round(FDR, 3), 
+                                                ""),
+                                   colour = sig),
+             alpha = 0.5
+  ) +
+  geom_label_repel(data = chr21 %>% filter(gene_name %in% genes_to_label),
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label = gene_name),
+                   # fill = ifelse(chr21$sig == "signi", "red", "white"),
+                   size = 4,
+                   point.padding = 0.2,
+                   segment.color = "black") +
+
+  ggtitle("Karyogram Rain plot - Chromosome Human 21") +
+  theme_bw()
+
+# p_i
+# ggsave(plot = p_i, filename = "/Users/panktigosar/UMass Medical School Dropbox/Pankti Gosar/Common/Users/Pankti/mouse_brain_bulk/reports/chr21ArepvsT21_sig_Karyogram_rainPlot.png", limitsize = F, dpi = 600, bg = NULL, width = 10, height = 8)
+# p_i_plotly <- ggplotly(p_i, tooltip = "text")
+# # # htmlwidgets::saveWidget(p_i_plotly, "~/Dropbox (UMass Medical School)/Common/Users/Pankti/mouse_brain_bulk/reports/chr21ArepvsT21_Karyogram_rainPlot.html")
+# p_i_plotly
+```
+
+
+```{r}
+library(zoo)
+dyrk1a <- "Dyrk1a"
+chr21_genes <- gtf[gtf$seqnames == "21", ]
+chr21_genes <- chr21_genes[chr21_genes$type %in% "gene", ]
+chr21_genes <- chr21_genes[, c("seqnames", "start", "end", "width", "strand", "gene_id", "gene_name", "type")]
+colnames(chr21_genes) <- c("seqnames", "start", "end", "width", "strand", "Geneid", "gene_name", "type")
+# Get coordinates for the gene:
+target_coords <- chr21_genes[chr21_genes$gene_name == dyrk1a, ]
+target_start <- target_coords$start
+target_end <- target_coords$end
+target_chr <- target_coords$chr
+
+# # Define the 1MB window
+window_start <- target_start - 1e6
+window_end <- target_end + 1e6
+ 
+# # Subset genes within the range
+dyrk1aneig <- chr21_genes[(
+  chr21_genes$start >= window_start & chr21_genes$start <= window_end |
+    chr21_genes$end >= window_start & chr21_genes$end <= window_end |
+    (chr21_genes$start <= window_start & chr21_genes$end >= window_end)
+  ), ]
+
+dyrk1a_mid <- with(chr21_genes[chr21_genes$gene_name == "DYRK1A", ],
+                   (start + end) / 2)
+chr21_genes$rel_pos <- chr21_genes$start - dyrk1a_mid
+```
+
+
+```{r, chr16_rollingMedian}
+chr16_df <- top_DEGs_1[top_DEGs_1$Chr == "16", ]
+chr16_sig <- chr16_df
+chr16Genes <- chr16_sig[chr16_sig$orth == "orth", ]$gene_name
+chr16_genes <- gtf[gtf$seqnames %in% "16",]
+chr16_genes <- data.frame(chr16_genes)
+chr16_genes <- chr16_genes[, 1:7]
+# chr16_genes <- chr16_genes[unique(chr16_genes), ]
+chr16_genes_1 <- distinct(chr16_genes)
+colnames(chr16_genes_1) <- c("seqnames", "start", "end", "width", "strand", "Geneid", "gene_name")
+# Aggregate by Geneid, taking min(start), max(end), and mean(logFC)
+consolidated_df <- aggregate(
+  x = list(start = chr16_genes_1$start, end = chr16_genes_1$end, seqnames = chr16_genes_1$seqnames, gene_name = chr16_genes_1$gene_name),
+  by = list(Geneid = chr16_genes_1$Geneid),
+  FUN = function(x) {
+    if (is.numeric(x)) {
+      if (identical(x, chr16_genes_1$start)) return(min(x))  # Min for start
+      if (identical(x, chr16_genes_1$end)) return(max(x))    # Max for end
+      # return(mean(x, na.rm = TRUE))                         # Mean for logFC
+    }
+    return(x[1])  # For non-numeric columns (if any)
+  }
+)
+
+neigbGene_df <- merge(chr16_df, consolidated_df[chr16_genes_1$Geneid %in% consolidated_df$Geneid, ])
+neigbGene_df <- neigbGene_df[order(neigbGene_df$start), ]
+window_size <- 21
+half_window <- floor(window_size/2)
+
+# Assuming neigbGene_df has columns: Geneid, start, logFC
+# Sort by position to ensure correct order
+neigbGene_df <- neigbGene_df[order(neigbGene_df$start), ]
+# Create rolling_median_df
+rolling_median_df <- data.frame(
+  center_gene = neigbGene_df$Geneid,
+  center_pos = neigbGene_df$start,
+  median_logFC = NA_real_
+)
+
+# Define window size (e.g., 5 Mb) and step size
+window_size <- 5000000  # 5 Mb
+chr16_length <- 97884387  # Approx chr16 length in hg38
+
+# Calculate rolling median
+for (i in 1:nrow(rolling_median_df)) {
+  center_pos <- rolling_median_df$center_pos[i]
+  # Define window around center_pos
+  window_start <- center_pos - window_size / 2
+  window_end <- center_pos + window_size / 2
+  # Subset genes within window
+  window_data <- neigbGene_df[neigbGene_df$start >= window_start & neigbGene_df$start <= window_end, ]
+  # Compute median logFC if data exists
+  if (nrow(window_data) > 0) {
+    rolling_median_df$median_logFC[i] <- median(window_data$logFC, na.rm = TRUE)
+  }
+}
+
+# Remove rows with NA median_logFC (optional)
+rolling_median_df <- rolling_median_df[!is.na(rolling_median_df$median_logFC), ]
+# rolling_median_df$rel_pos <- rolling_median_df$center - dyrk1a_mid
+# Compute rolling medians
+for (i in seq_len(nrow(neigbGene_df))) {
+  start_idx <- max(1, i - half_window)
+  end_idx   <- min(nrow(neigbGene_df), i + half_window)
+  rolling_median_df$median_logFC[i] <- median(
+    neigbGene_df[["logFC"]][start_idx:end_idx],
+    na.rm = TRUE
+  )
+}
+
+# p <-
+  ggplot(neigbGene_df, aes(x = (start + end)/2)) +
+  geom_point(aes(y = logFC, color = sig), size = 3) +
+  geom_line(data = rolling_median_df, aes(x = center_pos, y = median_logFC), color = "blue", size = 1) +
+  geom_text_repel(data = neigbGene_df %>% filter(neigbGene_df$orth %in% "orth"), #  
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label = gene_name,
+                       ),
+                  max.overlaps = 120,
+                   size = 3,
+                   force = 2,
+                   point.padding = 0.3,
+                   box.padding = 0.75,
+                   segment.color = "black"
+                   ) +
+  geom_rug(data = consolidated_df, aes(x = (start + end)/2), sides = "b", color = "black", length = unit(0.02, "npc")) +
+  ggtitle("Chromosome 16 Arep over T21") +
+  theme_bw() #+
+  # coord_cartesian(xlim = c(36e6, 38.5e6))
+# p
+# ggsave(plot = p, "../reports/karyogram_zoomed_Heart_arepVsT21.jpg", height = 7, width = 12, dpi = 1500)
+```
+
+
+```{r, chr17_rollingMedian}
+chr17_df <- top_DEGs_1[top_DEGs_1$Chr == "17", ]
+chr17_sig <- chr17_df
+chr17Genes <- chr17_sig[chr17_sig$orth == "orth", ]$gene_name
+chr17_genes <- gtf[gtf$seqnames %in% "17",]
+chr17_genes <- data.frame(chr17_genes)
+chr17_genes <- chr17_genes[, 1:7]
+# chr17_genes <- chr17_genes[unique(chr17_genes), ]
+chr17_genes_1 <- distinct(chr17_genes)
+colnames(chr17_genes_1) <- c("seqnames", "start", "end", "width", "strand", "Geneid", "gene_name")
+# Aggregate by Geneid, taking min(start), max(end), and mean(logFC)
+consolidated_df <- aggregate(
+  x = list(start = chr17_genes_1$start, end = chr17_genes_1$end, seqnames = chr17_genes_1$seqnames, gene_name = chr17_genes_1$gene_name),
+  by = list(Geneid = chr17_genes_1$Geneid),
+  FUN = function(x) {
+    if (is.numeric(x)) {
+      if (identical(x, chr17_genes_1$start)) return(min(x))  # Min for start
+      if (identical(x, chr17_genes_1$end)) return(max(x))    # Max for end
+      # return(mean(x, na.rm = TRUE))                         # Mean for logFC
+    }
+    return(x[1])  # For non-numeric columns (if any)
+  }
+)
+
+neigbGene_df <- merge(chr17_df, consolidated_df[chr17_genes_1$Geneid %in% consolidated_df$Geneid, ])
+neigbGene_df <- neigbGene_df[order(neigbGene_df$start), ]
+window_size <- 21
+half_window <- floor(window_size/2)
+
+# Assuming neigbGene_df has columns: Geneid, start, logFC
+# Sort by position to ensure correct order
+neigbGene_df <- neigbGene_df[order(neigbGene_df$start), ]
+# Create rolling_median_df
+rolling_median_df <- data.frame(
+  center_gene = neigbGene_df$Geneid,
+  center_pos = neigbGene_df$start,
+  median_logFC = NA_real_
+)
+
+# Define window size (e.g., 5 Mb) and step size
+window_size <- 5000000  # 5 Mb
+chr17_length <- 97884387  # Approx chr17 length in hg38
+
+# Calculate rolling median
+for (i in 1:nrow(rolling_median_df)) {
+  center_pos <- rolling_median_df$center_pos[i]
+  # Define window around center_pos
+  window_start <- center_pos - window_size / 2
+  window_end <- center_pos + window_size / 2
+  # Subset genes within window
+  window_data <- neigbGene_df[neigbGene_df$start >= window_start & neigbGene_df$start <= window_end, ]
+  # Compute median logFC if data exists
+  if (nrow(window_data) > 0) {
+    rolling_median_df$median_logFC[i] <- median(window_data$logFC, na.rm = TRUE)
+  }
+}
+
+# Remove rows with NA median_logFC (optional)
+rolling_median_df <- rolling_median_df[!is.na(rolling_median_df$median_logFC), ]
+# rolling_median_df$rel_pos <- rolling_median_df$center - dyrk1a_mid
+# Compute rolling medians
+for (i in seq_len(nrow(neigbGene_df))) {
+  start_idx <- max(1, i - half_window)
+  end_idx   <- min(nrow(neigbGene_df), i + half_window)
+  rolling_median_df$median_logFC[i] <- median(
+    neigbGene_df[["logFC"]][start_idx:end_idx],
+    na.rm = TRUE
+  )
+}
+
+# p <-
+  ggplot(neigbGene_df, aes(x = (start + end)/2)) +
+  geom_point(aes(y = logFC, color = sig), size = 3) +
+  geom_line(data = rolling_median_df, aes(x = center_pos, y = median_logFC), color = "blue", size = 1) +
+  geom_text_repel(data = neigbGene_df %>% filter(neigbGene_df$orth %in% "orth"), #  
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label = gene_name,
+                       ),
+                  max.overlaps = 120,
+                   size = 3,
+                   force = 2,
+                   point.padding = 0.3,
+                   box.padding = 0.75,
+                   segment.color = "black"
+                   ) +
+  geom_rug(data = consolidated_df, aes(x = (start + end)/2), sides = "b", color = "black", length = unit(0.02, "npc")) +
+  ggtitle("Chromosome 17 Arep over T21") +
+  theme_bw() #+
+  # coord_cartesian(xlim = c(36e6, 38.5e6))
+# p
+# ggsave(plot = p, "../reports/karyogram_zoomed_Heart_arepVsT21.jpg", height = 7, width = 12, dpi = 1500)
+```
+
+
+```{r, chr11_rollingMedian}
+chr11_df <- top_DEGs_1[top_DEGs_1$Chr == "11", ]
+chr11_sig <- chr11_df
+chr11Genes <- chr11_sig[chr11_sig$orth == "orth", ]$gene_name
+chr11_genes <- gtf[gtf$seqnames %in% "11",]
+chr11_genes <- data.frame(chr11_genes)
+chr11_genes <- chr11_genes[, 1:7]
+# chr11_genes <- chr11_genes[unique(chr11_genes), ]
+chr11_genes_1 <- distinct(chr11_genes)
+colnames(chr11_genes_1) <- c("seqnames", "start", "end", "width", "strand", "Geneid", "gene_name")
+# Aggregate by Geneid, taking min(start), max(end), and mean(logFC)
+consolidated_df <- aggregate(
+  x = list(start = chr11_genes_1$start, end = chr11_genes_1$end, seqnames = chr11_genes_1$seqnames, gene_name = chr11_genes_1$gene_name),
+  by = list(Geneid = chr11_genes_1$Geneid),
+  FUN = function(x) {
+    if (is.numeric(x)) {
+      if (identical(x, chr11_genes_1$start)) return(min(x))  # Min for start
+      if (identical(x, chr11_genes_1$end)) return(max(x))    # Max for end
+      # return(mean(x, na.rm = TRUE))                         # Mean for logFC
+    }
+    return(x[1])  # For non-numeric columns (if any)
+  }
+)
+
+neigbGene_df <- merge(chr11_df, consolidated_df[chr11_genes_1$Geneid %in% consolidated_df$Geneid, ])
+neigbGene_df <- neigbGene_df[order(neigbGene_df$start), ]
+window_size <- 21
+half_window <- floor(window_size/2)
+
+# Assuming neigbGene_df has columns: Geneid, start, logFC
+# Sort by position to ensure correct order
+neigbGene_df <- neigbGene_df[order(neigbGene_df$start), ]
+# Create rolling_median_df
+rolling_median_df <- data.frame(
+  center_gene = neigbGene_df$Geneid,
+  center_pos = neigbGene_df$start,
+  median_logFC = NA_real_
+)
+
+# Define window size (e.g., 5 Mb) and step size
+window_size <- 5000000  # 5 Mb
+chr11_length <- 97884387  # Approx chr11 length in hg38
+
+# Calculate rolling median
+for (i in 1:nrow(rolling_median_df)) {
+  center_pos <- rolling_median_df$center_pos[i]
+  # Define window around center_pos
+  window_start <- center_pos - window_size / 2
+  window_end <- center_pos + window_size / 2
+  # Subset genes within window
+  window_data <- neigbGene_df[neigbGene_df$start >= window_start & neigbGene_df$start <= window_end, ]
+  # Compute median logFC if data exists
+  if (nrow(window_data) > 0) {
+    rolling_median_df$median_logFC[i] <- median(window_data$logFC, na.rm = TRUE)
+  }
+}
+
+# Remove rows with NA median_logFC (optional)
+rolling_median_df <- rolling_median_df[!is.na(rolling_median_df$median_logFC), ]
+# rolling_median_df$rel_pos <- rolling_median_df$center - dyrk1a_mid
+# Compute rolling medians
+for (i in seq_len(nrow(neigbGene_df))) {
+  start_idx <- max(1, i - half_window)
+  end_idx   <- min(nrow(neigbGene_df), i + half_window)
+  rolling_median_df$median_logFC[i] <- median(
+    neigbGene_df[["logFC"]][start_idx:end_idx],
+    na.rm = TRUE
+  )
+}
+
+# p <-
+  ggplot(neigbGene_df, aes(x = (start + end)/2)) +
+  geom_point(aes(y = logFC, color = sig), size = 3) +
+  geom_line(data = rolling_median_df, aes(x = center_pos, y = median_logFC), color = "blue", size = 1) +
+  geom_text_repel(data = neigbGene_df %>% filter(neigbGene_df$orth %in% "orth"), #  
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label = gene_name,
+                       ),
+                  max.overlaps = 120,
+                   size = 3,
+                   force = 2,
+                   point.padding = 0.3,
+                   box.padding = 0.75,
+                   segment.color = "black"
+                   ) +
+  geom_rug(data = consolidated_df, aes(x = (start + end)/2), sides = "b", color = "black", length = unit(0.02, "npc")) +
+  ggtitle("Chromosome 11 Arep over T21") +
+  theme_bw() #+
+  # coord_cartesian(xlim = c(36e6, 38.5e6))
+# p
+# ggsave(plot = p, "../reports/karyogram_zoomed_Heart_arepVsT21.jpg", height = 7, width = 12, dpi = 1500)
+```
+
+
+```{r, chr10_rollingMedian}
+chr10_df <- top_DEGs_1[top_DEGs_1$Chr == "10", ]
+chr10_sig <- chr10_df
+chr10Genes <- chr10_sig[chr10_sig$orth == "orth", ]$gene_name
+chr10_genes <- gtf[gtf$seqnames %in% "10",]
+chr10_genes <- data.frame(chr10_genes)
+chr10_genes <- chr10_genes[, 1:7]
+# chr10_genes <- chr10_genes[unique(chr10_genes), ]
+chr10_genes_1 <- distinct(chr10_genes)
+colnames(chr10_genes_1) <- c("seqnames", "start", "end", "width", "strand", "Geneid", "gene_name")
+# Aggregate by Geneid, taking min(start), max(end), and mean(logFC)
+consolidated_df <- aggregate(
+  x = list(start = chr10_genes_1$start, end = chr10_genes_1$end, seqnames = chr10_genes_1$seqnames, gene_name = chr10_genes_1$gene_name),
+  by = list(Geneid = chr10_genes_1$Geneid),
+  FUN = function(x) {
+    if (is.numeric(x)) {
+      if (identical(x, chr10_genes_1$start)) return(min(x))  # Min for start
+      if (identical(x, chr10_genes_1$end)) return(max(x))    # Max for end
+      # return(mean(x, na.rm = TRUE))                         # Mean for logFC
+    }
+    return(x[1])  # For non-numeric columns (if any)
+  }
+)
+
+neigbGene_df <- merge(chr10_df, consolidated_df[chr10_genes_1$Geneid %in% consolidated_df$Geneid, ])
+neigbGene_df <- neigbGene_df[order(neigbGene_df$start), ]
+window_size <- 21
+half_window <- floor(window_size/2)
+
+# Assuming neigbGene_df has columns: Geneid, start, logFC
+# Sort by position to ensure correct order
+neigbGene_df <- neigbGene_df[order(neigbGene_df$start), ]
+# Create rolling_median_df
+rolling_median_df <- data.frame(
+  center_gene = neigbGene_df$Geneid,
+  center_pos = neigbGene_df$start,
+  median_logFC = NA_real_
+)
+
+# Define window size (e.g., 5 Mb) and step size
+window_size <- 5000000  # 5 Mb
+chr10_length <- 97884387  # Approx chr10 length in hg38
+
+# Calculate rolling median
+for (i in 1:nrow(rolling_median_df)) {
+  center_pos <- rolling_median_df$center_pos[i]
+  # Define window around center_pos
+  window_start <- center_pos - window_size / 2
+  window_end <- center_pos + window_size / 2
+  # Subset genes within window
+  window_data <- neigbGene_df[neigbGene_df$start >= window_start & neigbGene_df$start <= window_end, ]
+  # Compute median logFC if data exists
+  if (nrow(window_data) > 0) {
+    rolling_median_df$median_logFC[i] <- median(window_data$logFC, na.rm = TRUE)
+  }
+}
+
+# Remove rows with NA median_logFC (optional)
+rolling_median_df <- rolling_median_df[!is.na(rolling_median_df$median_logFC), ]
+# rolling_median_df$rel_pos <- rolling_median_df$center - dyrk1a_mid
+# Compute rolling medians
+for (i in seq_len(nrow(neigbGene_df))) {
+  start_idx <- max(1, i - half_window)
+  end_idx   <- min(nrow(neigbGene_df), i + half_window)
+  rolling_median_df$median_logFC[i] <- median(
+    neigbGene_df[["logFC"]][start_idx:end_idx],
+    na.rm = TRUE
+  )
+}
+
+# p <-
+  ggplot(neigbGene_df, aes(x = (start + end)/2)) +
+  geom_point(aes(y = logFC, color = sig), size = 3) +
+  geom_line(data = rolling_median_df, aes(x = center_pos, y = median_logFC), color = "blue", size = 1) +
+  geom_text_repel(data = neigbGene_df %>% filter(neigbGene_df$orth %in% "orth"), #  
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label = gene_name,
+                       ),
+                  max.overlaps = 120,
+                   size = 3,
+                   force = 2,
+                   point.padding = 0.3,
+                   box.padding = 0.75,
+                   segment.color = "black"
+                   ) +
+  geom_rug(data = consolidated_df, aes(x = (start + end)/2), sides = "b", color = "black", length = unit(0.02, "npc")) +
+  ggtitle("Chromosome 10 Arep over T21") +
+  theme_bw() #+
+  # coord_cartesian(xlim = c(36e6, 38.5e6))
+# p
+# ggsave(plot = p, "../reports/karyogram_zoomed_Heart_arepVsT21.jpg", height = 7, width = 12, dpi = 1500)
+```
+
+
+```{r, warning=F, Chr21SigOnly_line}
+chr21_sig <- top_DEGs_1[top_DEGs_1$org %in% "Hs", ]
+chr21Genes <- c("ATP5O", "TTC3", "HMGN1", "ATP5J", "PCP4", "DSCAM", "PRMT2", "CSTB", "MORC3", "CXADR","NDUFV3", "NRIP1")
+path <- "~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files"
+fsti <- as.data.frame(read.fst("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/fsti.fst")) # for genome build
+# gene_tab <- read.fst("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/gene_name_tab3.fst")
+hg <- read.fst("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/hg_total.fst") # Genome build HG19 + HG38
+hg <- hg[hg$hg %in% "hg38", ]
+setwd("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files")
+file <- "~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/data_files/fsti2.fst"
+chromo <- read_fst(file)
+chromo <- chromo[chromo$source %in% "iPSC2", ]
+chromo$chr2 <- paste0("chr", chromo$chr)
+
+hgx <-  hg[hg$chr %in% chromo$chr2, ]
+
+# restrict chromosome graph to ranges
+source("~/Dropbox (UMass Medical School)/Common/Users/Pankti/appVer1.0/Functions/modify.fsti2.R")
+for_karyo <- modify.fsti2(chromo, y_start = 0.05)
+chr21arep_t21hs <- top_DEGs_1[top_DEGs_1$org %in% "Hs",] #  & top_DEGs_1$FDR2 <= 0.2
+# #getting list of Chr 21 genes
+chr21_genes <- chromo[chromo$chr %in% "21", ]
+# chr21_genes <- data.frame(chr21_genes)
+colnames(chr21_genes) <- c("gene_name", "Geneid", "source", "build", "r_max", "r_min", "chr", "start", "end", "chr2")
+chr21 <- merge(chr21arep_t21hs, chr21_genes, by = "Geneid")
+chr21$sig <- ifelse(chr21$FDR <= 0.1, "signi", "lessSig")
+colrs <- unique(hg$color)
+names(colrs) <- unique(hg$gieStain)
+
+col <- ifelse(chr21$sig %in% "signi", "red", "lightblue")
+names(col) <- unique(chr21$sig)
+show_genes <- length(unique(chr21$ gene_name))
+genes_to_label  <- unique(chr21arep_t21hs$gene_name)
+# p_i <-
+  ggplot() +
+  geom_rect(data = hgx[hgx$chr %in% "chr21", ], aes(xmin = start, xmax = end, ymin = min(chr21$logFC) - 0.1 - ymin, ymax = min(chr21$logFC) - 0.2 - ymax,
+                            fill = gieStain, group = gieStain),
+            show.legend = F, color = "black") +
+  scale_fill_manual(values = colrs) +
+  geom_linerange(data = chr21, aes(x = (start + end)/2,  # Midpoint of start & end
+                                       ymin = 0,  # Bottom extension
+                                       ymax = logFC),  # Top extension
+                 color = "grey70", size = 0.8) +
+  geom_point(data = chr21, aes(x = (start + end)/2,
+                                   y = logFC,
+                                   size = logCPM,
+                                   text = paste("Gene: ",  gene_name.x,
+                                                "<br>Log fold Change: ", round(logFC, 3),
+                                                "<br>FDR: ", round(FDR, 3), 
+                                                ""),
+                                   colour = sig),
+             alpha = 0.5
+  ) +
+  geom_label_repel(data = chr21 %>% filter(gene_name.x %in% genes_to_label),
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label = gene_name.x),
+                   # fill = ifelse(chr21$sig == "signi", "red", "white"),
+                   size = 4,
+                   point.padding = 0.2,
+                   segment.color = "black") +
+
+  ggtitle("Karyogram Rain plot - Chromosome Human 21") +
+  theme_bw()
+
+# p_i
+# ggsave(plot = p_i, filename = "/Users/panktigosar/UMass Medical School Dropbox/Pankti Gosar/Common/Users/Pankti/mouse_brain_bulk/reports/chr21ArepvsT21_sig_Karyogram_rainPlot.png", limitsize = F, dpi = 600, bg = NULL, width = 10, height = 8)
+# p_i_plotly <- ggplotly(p_i, tooltip = "text")
+# # # htmlwidgets::saveWidget(p_i_plotly, "~/Dropbox (UMass Medical School)/Common/Users/Pankti/mouse_brain_bulk/reports/chr21ArepvsT21_Karyogram_rainPlot.html")
+# p_i_plotly
+```
+
+
+```{r}
+library(zoo)
+dyrk1a <- "DYRK1A"
+chr21_genes <- gtf[gtf$seqnames == "21", ]
+chr21_genes <- chr21_genes[chr21_genes$type %in% "gene", ]
+chr21_genes <- chr21_genes[, c("seqnames", "start", "end", "width", "strand", "gene_id", "gene_name", "type")]
+colnames(chr21_genes) <- c("seqnames", "start", "end", "width", "strand", "Geneid", "gene_name", "type")
+# Get coordinates for the gene:
+target_coords <- chr21_genes[chr21_genes$gene_name == dyrk1a, ]
+target_start <- target_coords$start
+target_end <- target_coords$end
+target_chr <- target_coords$chr
+
+# # Define the 1MB window
+window_start <- target_start - 1e6
+window_end <- target_end + 1e6
+ 
+# # Subset genes within the range
+dyrk1aneig <- chr21_genes[(
+  chr21_genes$start >= window_start & chr21_genes$start <= window_end |
+    chr21_genes$end >= window_start & chr21_genes$end <= window_end |
+    (chr21_genes$start <= window_start & chr21_genes$end >= window_end)
+  ), ]
+
+dyrk1a_mid <- with(chr21_genes[chr21_genes$gene_name == "DYRK1A", ],
+                   (start + end) / 2)
+chr21_genes$rel_pos <- chr21_genes$start - dyrk1a_mid
+```
+
+
+```{r}
+chr21_df <- top_DEGs_1[top_DEGs_1$org == "Hs", ]
+neigbGene_df <- merge(chr21_df, chr21_genes[chr21_genes$Geneid %in% chr21_df$Geneid, 2:9])
+neigbGene_df <- neigbGene_df[order(neigbGene_df$start), ]
+window_size <- 21
+half_window <- floor(window_size/2)
+# Define the range of positions
+# min_pos <- min(neigbGene_df$start)
+# max_pos <- max(neigbGene_df$start)
+# Create a vector of sliding window centers
+# window_starts <- seq(min_pos, max_pos, by = step_size)
+# Initialize a results data frame
+rolling_median_df <- data.frame(
+  center_gene = neigbGene_df$Geneid,
+  center_pos  = neigbGene_df$start,
+  median_logFC = NA_real_
+)
+# rolling_median_df$rel_pos <- rolling_median_df$center - dyrk1a_mid
+# Compute rolling medians
+for (i in seq_len(nrow(neigbGene_df))) {
+  start_idx <- max(1, i - half_window)
+  end_idx   <- min(nrow(neigbGene_df), i + half_window)
+  rolling_median_df$median_logFC[i] <- median(
+    neigbGene_df[["logFC"]][start_idx:end_idx],
+    na.rm = TRUE
+  )
+}
+
+# p <-
+  ggplot(neigbGene_df, aes(x = (start + end)/2)) +
+  annotate("rect", xmin = neigbGene_df$start[neigbGene_df$gene_name == "DYRK1A"], xmax = neigbGene_df$end[neigbGene_df$gene_name == "DYRK1A"],
+           ymin = -Inf, ymax = Inf, fill ="#FA03B1", alpha = 0.15) +
+  annotate("rect", xmin = target_start - 1e6, xmax = target_end + 1e6,
+           ymin = -Inf, ymax = Inf, fill ="#FA03B1", alpha = 0.1) +
+  geom_point(aes(y = logFC, color = sig), size = 3) +
+  geom_line(data = rolling_median_df, aes(x = center_pos, y = median_logFC), color = "black", size = 1) +
+  geom_text_repel(data = neigbGene_df %>% filter(gene_name %in% dyrk1aneig$gene_name),
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label = gene_name,
+                       ),
+                  max.overlaps = 120,
+                   size = 3,
+                   force = 2,
+                   point.padding = 0.3,
+                   box.padding = 0.75,
+                   segment.color = "black"
+                   ) +
+  geom_rug(data = neigbGene_df, aes(x = (start + end)/2), sides = "b", color = "black", length = unit(0.02, "npc")) +
+  ggtitle("Chromosome 21 Arep over T21") +
+  theme_bw() #+
+  # coord_cartesian(xlim = c(36e6, 38.5e6))
+  
+  ggplot(neigbGene_df, aes(x = (start + end)/2)) +
+  annotate("rect", xmin = neigbGene_df$start[neigbGene_df$gene_name == "DYRK1A"], xmax = neigbGene_df$end[neigbGene_df$gene_name == "DYRK1A"],
+           ymin = -Inf, ymax = Inf, fill ="#FA03B1", alpha = 0.15) +
+  annotate("rect", xmin = target_start - 1e6, xmax = target_end + 1e6,
+           ymin = -Inf, ymax = Inf, fill ="#FA03B1", alpha = 0.1) +
+  geom_point(aes(y = logFC, color = sig), size = 3) +
+  geom_line(data = rolling_median_df, aes(x = center_pos, y = median_logFC), color = "black", size = 1) +
+  geom_text_repel(data = neigbGene_df %>% filter(gene_name %in% dyrk1aneig$gene_name),
+                   aes(x = (start + end)/2,
+                       y = logFC,
+                       label = gene_name,
+                       ),
+                  max.overlaps = 120,
+                   size = 3,
+                   force = 2,
+                   point.padding = 0.3,
+                   box.padding = 0.75,
+                   segment.color = "black"
+                   ) +
+  geom_rug(data = neigbGene_df, aes(x = (start + end)/2), sides = "b", color = "black", length = unit(0.02, "npc")) +
+  ggtitle("Chromosome 21 Arep over T21") +
+  theme_bw() +
+  coord_cartesian(xlim = c(36e6, 39e6), ylim = c(-4, 2.5))
+
+# p
+# ggsave(plot = p, "../reports/karyogram_zoomed_Heart_arepVsT21.jpg", height = 7, width = 12, dpi = 1500)
+```
+
+
+```{r}
+sessionInfo()
+```

@@ -1,0 +1,634 @@
+---
+title: "stripPlots1.0.1"
+author: "Pankti Gosar"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r, warning=F, echo=F, message=F, LoadingLibraries}
+setwd("~/UMass Medical School Dropbox/Pankti Gosar/Common/Users/Pankti/mouse_brain_bulk/code2")
+library(readr)
+library(fst)
+library(ggplot2)
+library(plyr)
+library(dplyr)
+library(tidyr)
+library(ggrepel)
+library(org.Hs.eg.db)
+library(msigdbr)
+library(rlang)
+library(edgeR)
+library(data.table)
+library(limma)
+library(Glimma)
+library(org.Mm.eg.db)
+library(tidyverse)
+library(reshape2)
+library(ggforce)
+library(lemon)
+library(ggnewscale)
+library(gridtext)
+library(gridExtra)
+library(ggtext)
+library(ggridges)
+library(scales)
+library(geomtextpath)
+library(ggpmisc)
+library(presto)
+library(msigdbr)
+library(biomaRt)
+library(AnnotationDbi)
+library(DOSE)
+library(ggtangle)
+library(GO.db)
+library(simplifyEnrichment)
+library(rrvgo)
+library(ggtree)
+library(ggnetwork)
+library(data.tree)
+library(ape)
+library(ggtreeExtra)
+library(BiocParallel)
+library(variancePartition)
+
+source("../function/countPlot1.0.1.R")
+
+'%!in%' <- function(x, y)!('%in%'(x, y))
+
+`%then%` <- function(a, b) {if (is.null(a)) b else a}
+
+```
+
+
+```{r}
+# gff <- rtracklayer::import("~/Desktop/lawrenceLab/mouse_heart_bulk/GRCm39.114_wH21-Arep/Mus_musculus.GRCm39.114_wH21-Arep.gff3")
+# gff2 <- as.data.frame(gff)
+# 
+# gtf <- rtracklayer::import("~/Desktop/lawrenceLab/mouse_heart_bulk/GRCm39.114_wH21-Arep/Mus_musculus.GRCm39.114_wH21-Arep.gtf")
+# gtf2 <- as.data.frame(gtf)
+```
+
+```{r, message=FALSE}
+rawData <- read_tsv("../data2/cts_brain_02-September-2025_16-13.txt", comment = "#")
+
+sample_meta <- read_csv("../data2/meta_mousebrain_02-September-2025_16-13.csv")
+rawData$strspl <- strsplit(rawData$Chr, ";")
+rawData$Chr <- sapply(rawData$strspl, function(x) {
+  x[[1]]
+})
+rawData$strspl <- strsplit(rawData$Strand, ";")
+rawData$Strand <- sapply(rawData$strspl, function(x) {
+  x[[1]]
+})
+rawData$strspl <- strsplit(rawData$Start, ";")
+rawData$Start <- sapply(rawData$strspl, function(x) {
+  x[[1]]
+})
+rawData$strspl <- strsplit(rawData$End, ";")
+rawData$End <- sapply(rawData$strspl, function(x) {
+  x[[1]]
+})
+rawData$org <- ifelse(grepl("ENSG", rawData$Geneid), "Hs", "Mm")
+rawData$org[which(rawData$gene_name %in% "A-repeat")] <- "TG"
+rawData$organ <- "Brain"
+```
+
+
+```{r settingSampleNames}
+name_map <- setNames(sample_meta$sample, sample_meta$sample_file)
+
+# Identify target columns in rawData
+target_cols <- colnames(rawData)[8:19]
+
+# Rename using the map
+colnames(rawData)[8:19] <- name_map[target_cols]
+
+```
+
+
+```{r, message=FALSE, orthologsInfo}
+cd <- read_tsv("../../mouse_brain_bulk/data/HOM_MouseHumanSequence.rpt")
+cd <- cd[, 1:10]
+cd1 <- cd |> tidyr::pivot_wider(values_from = -c(`DB Class Key`), names_from = `Common Organism Name`, names_sep = ",")
+cols_to_keep <- c("DB Class Key", "NCBI Taxon ID,human", "Symbol,mouse, laboratory", "Symbol,human", "EntrezGene ID,mouse, laboratory", "EntrezGene ID,human", "Mouse MGI ID,mouse, laboratory", "HGNC ID,human", "OMIM Gene ID,human", "Genetic Location,mouse, laboratory", "Genetic Location,human", "Genome Coordinates (mouse: GRCm39 human: GRCh38),mouse, laboratory", "Genome Coordinates (mouse: GRCm39 human: GRCh38),human")
+cd1 <- cd1[, cols_to_keep]
+
+colnames(cd1) <- c("DB_Class_Key", "human_NCBITaxonID", "mouse_symbol", "human_symbol", "mouse_EntrezGeneID", "human_EntrezGeneID", "mouse_MGIID", "human_HGNCID", "human_OMIMGeneID", "mouse_GeneticLocation", "human_GeneticLocation", "mouse_GenomeCoordinates(mouse:GRCm39)", "human_GenomeCoordinates(human:GRCh38)")
+cd1$human_chr <- NA
+cd1$human_chr <- ifelse(grepl("Chr21", cd1$human_GeneticLocation), "chr21", "other")
+mouse21orthologs <- cd1[cd1$human_chr %in% "chr21", ]$mouse_symbol
+rawData$orth <- ifelse(rawData$gene_name %in% mouse21orthologs, "orth", "no")
+```
+
+
+```{r, message=FALSE, subsettingMouseGenes}
+countdata <- rawData[, c("Geneid", "Chr", "Start", "End", "Strand", "Length", "gene_name","orth", "org", "organ", "F3-AR-24Ch-A-rep", "F6-AR-19Ch-A-rep", 
+                     "F7-AR-21Ch-A-rep", "F7-AR-22Br-WT", "F7-AR-7Br-A-rep", "F7-AR-9Ch-WT", "TM-100B-T21", "TM-105B-WT", 
+                     "TM-107B-T21", "TM-50B-T21", "TM-53Ch-WT", "TM-749Br-T21")]
+rownames(countdata) <- countdata$Geneid
+mouseOnly <- countdata[countdata$org %in% c("Mm"), ]
+rownames(mouseOnly) <- mouseOnly$Geneid
+
+mmData <- base::as.data.frame.data.frame(mouseOnly[, 11:22], row.names = mouseOnly$Geneid)
+gene_metaMM <- mouseOnly[, 1:10]
+gene_metaMM$org <- ifelse(grepl("ENSG", gene_metaMM$Geneid), "Hs", "Mm")
+gene_metaMM$orth <- ifelse(gene_metaMM$gene_name %in% mouse21orthologs, "orth", "no")
+
+allData <- as.data.frame(countdata[, 11:22])
+rownames(allData) <- rownames(countdata)
+gene_meta <- countdata[, 1:10]
+
+# gene_meta <- gene_meta[, c("Geneid","Chr", "Strand", "Length", "gene_name", "org", "orth")]
+entrez_ids <- mapIds(org.Mm.eg.db, keys = gene_meta$Geneid, column = "ENTREZID", keytype = "ENSEMBL")
+# Now assign it properly, aligning to rownames or matching vector order
+gene_meta$entrez_id <- entrez_ids[match(gene_meta$Geneid, names(entrez_ids))]
+```
+
+
+```{r, messsage=F, warning=F, NormalizationByedgeR, fig.height=12}
+dgeObj <- DGEList(counts = allData, genes = gene_meta, samples = sample_meta, group = sample_meta$type2)
+keep <- filterByExpr(dgeObj)
+keep[names(keep) == "A-repeat"]
+dgeObj <- dgeObj[keep, ]
+dgeObj <- calcNormFactors(dgeObj)
+counts2 <- edgeR::cpm(dgeObj, normalized.lib.sizes = TRUE,log = TRUE)
+```
+
+
+```{r}
+counts2 <- as.data.frame(counts2)
+counts2$Geneid <- rownames(counts2)
+gene_m <- gene_meta[gene_meta$Geneid %in% counts2$Geneid, ]
+counts3 <- merge(counts2, gene_m, by = "Geneid")
+counts3$org[which(counts3$org == "Mm")] <- "m"
+counts3$org[which(counts3$org == "Hs")] <- "h"
+counts3$gene_label <- paste0(counts3$org, counts3$gene_name)
+mouseId <- c("F3-AR-24Ch-A-rep" = "#ff4249", "F6-AR-19Ch-A-rep" = "#9942ff", "F7-AR-21Ch-A-rep" = "#DCBEAD", "F7-AR-22Br-WT" = "#ffde26",
+             "F7-AR-7Br-A-rep" = "#2ecc71", "F7-AR-9Ch-WT" = "#5b2c6f","F8-AR-3B-A-rep" = "#D8F328", "TM-100B-T21" = "#4249ff", 
+             "TM-105B-WT" = "#117a65", "TM-107B-T21" = "#f39c12", "TM-185B-T21" = "#42a8ff", "TM-187Br-WT" = "#16FBED",
+             "TM-50B-T21" = "#8b7264", "TM-53Ch-WT" = "#ff8981", "TM-749Br-T21" = "#ff1493")
+outlier = "F3-AR-24Ch-A-rep"
+```
+
+
+```{r, chunk_2}
+sample_meta$color <- mouseId[sample_meta$sample]
+
+genes <- c("HLCS", "DPRXP5", "MRPL20P1", "RIPPLY3", "RNU6-696P", "PIGP", "TTC3", "DSCR9" ,"VPS26C", "DYRK1A", "KCNJ6", "DSCR4", "DSCR8", "KCNJ15", "DSCR10", "SPATA20P1")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+
+genes <- c("TTC3")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+# p
+ 
+# ggsave(plot = p, "../reports/criticalRegionGenes.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+genes <- c("ETS2", "CBR1", "CCT8", "APP", "App", "A-repeat", "PIGP", "Dyrk1a", "DYRK1A", "S100b", "Hes1")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+# p
+ 
+# ggsave(plot = p, "../reports/criticalRegionGenes.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+genes <- c("App", "Dyrk1a", "S100b", "Hes1", "Son", "Ttc3", "Cct8", "Pigp", "Vps26c", "Cstb", "Runx1", "Eva1c", "Rwdd2b", "Ripply3", "Nudt19", "Kcnj15")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+# p
+ 
+# ggsave(plot = p, "../reports/criticalRegionGenes.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+genes <- c("A-repeat")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+# p
+ 
+# ggsave(plot = p, "../reports/criticalRegionGenes.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r, Notch1}
+genes <- c("Rbpj", "Notch3", "Hes1", "Jag1", "Dll1", "Dll4", "Emd", "Prickle3", "Plp2", "Mid1", "Ttyh1", "Ccnd1", "Rbbp7", "Usp11", "Serpinb9")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+# p
+ 
+# ggsave(plot = p, "../reports/criticalRegionGenes.jpg", dpi = 1200, width = 10, height = 8)
+
+```
+
+
+```{r, Notch2}
+genes <- c("Tie1", "Nfatc1", "Hes1", "Notch1", "Dll1", "Dll4", "Cdkn1b", "Gadd45a", "Foxo3", "Cbx7", "Ccng2", "Ndrg1", "Myct1", "Runx1", "Adgrg6")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+# p
+ 
+# ggsave(plot = p, "../reports/criticalRegionGenes.jpg", dpi = 1200, width = 10, height = 8)
+
+```
+
+
+```{r, genes_3}
+genes <- c("Son", "Ago1", "Scube1", "Scube2", "Scube3", "Emd")
+# genes <- c("DYRK1A", "A-repeat")
+p <- countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+
+p
+```
+
+Scube genes are usually found upregulated in AML, breast cancer and lung cancer. Ago1 interacts with small RNAs and has roles in RNAi and RNA silencing. 
+
+
+```{r}
+genes <- c("DYRK1A", "A-repeat")
+p <- countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+
+p
+```
+
+Il6 == Hgf
+```{r}
+genes <- c("Nppa", "Nppb", "Myh7", "Myh6", "Card9", "Mmp9", "Mmp2", "Lcn2", "Slc2a1", "Hk1", "Pfkfb3", "Zeb2", "Hif1a", "Camk2d", "Postn", "Irx2")
+p <- countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+
+p
+
+genes <- c("Hgf", "Fgf23", "Ctgf", "Col1a1", "Col3a1", "Ace2")
+p <- countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+
+p
+```
+
+
+```{r}
+genes <- c("Grk2", "Ddr1", "Ddr2", "Idh3g", "Tbx20", "Nfatc1", "Nfatc2", "Nfatc3", "Nfatc4", "Mir1a-1")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+```
+
+Ddr1 and Ddr2(discoid domain receptors) and Grk2 (Directly upregulated by DSCAM-AS) should be upregulated in DS hearts and others should be down regulated in DS hearts
+
+```{r}
+genes <- c("Gfap", "S100b", "Ndrg2", "Sox9", "Tmem119", "Olig1", "Olig2", "Calb1", "Pcp4", "Pcp2", "Rora", "Foxp2", "Ca8", "Map2", "Ip3r1", "Tbr2")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+
+genes <- c("Atoh11", "Math1", "Pax6", "Gad67", "Neun", "Tbr1", "Tubb3", "Slc17a6", "Slc17a7", "Slc17a8", "Slc32a1", "Slc6a5", "Slc18a3", "Chat", "Slc6a4", "Tph2")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+```
+
+
+```{r}
+genes <- c("Slc6a3",  "Slc6a2", "Dbh")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta,
+          excludeSample = "F3-AR-24Ch-A-rep")
+countPlot(countTable = count3, 
+               genes = genes,
+               save = FALSE,
+               sm = sample_meta)
+```
+
+
+```{r}
+granuleGenes <- c( "Neurod1", "Gabra6")
+purkinjeGenes <- c("Essrb", "Foxp4", "Lhx1", "Lhx5", "Itpka", "Csdc2", "Grid2", "Calb1", "Pcp4", "Pcp2", "Rora", "Foxp2", "Ca8", "Map2", "Ip3r1", "Tbr2")
+moleLayGenes <- c("Kcna2", "Gad67", "Parvb")
+oligoGenes <-  c("Arsg", "Npc1", "Sgk3", "Itpr2", "Prkcz", "Tyro3", "Sox10", "Klhl2", "Olig1", "Cntn2", "Olig2")
+fibroblastsGenes <- c("Zic1", "Nr2f2" )
+endothelialStalkGenes <- c("Klf4")
+notchGenes <- c("Notch1", "Notch2", "Notch3", "Notch4", "Dll1", "Dll3", "Dll4", "Jag1", "Jag2", "Rbpj", "Ascl1", "Lfng", "Adam10", "Hey1" )
+astroGenes <- c("Gfap", "S100b", "Ndrg2", "Sox9")
+microgliaGenes <- c("Iba1", "Tmem119", "Cd45", "Cd11b", "P2ry12", "Csf1r", "C1qb", "Ctss", "Cd53", "Fcgr3", "Fcrl2", "Olfml3", "Ltc4s", "Gpr34", "Hpgds", "Lpcat2", "Cyth4", "Itgb5", "Aif1", "Cx3cr1", "Gfap")
+gabaGenes <- c("Slc32a1", "Gad1", "Gad2", "Dlx1", "Parm1", "Pvalb")
+oligdenGenes <- c("CNPase", "Olig1", "Olig2", "Pdgfra", "Epn2", "Cspg5", "Lhfpl3", "C1ql1", "Mog", "Plp1", "Mbp")
+granCellGenes <- c("Atoh11", "Math1", "Pax6")
+molLayCells <- c("Gad67", "Parvb")
+panNeur <- c("NeuN", "Tbr1", "Tubb3", "Tuj1")
+glycinGenes <- c("Slc6a5")
+CholinGenes <-c("Chat", "Slc18a3")
+serotoGenes <- c("Slc6a4", "Tph2", "Ddc", "Slc22a3", "Slc18a2")
+dopaGenes <-c("Slc6a3")
+norAdrenGenes <- c("Slc6a2", "Dbh")
+Opc <- c("Tnr", "Tmem100", "Sox10")
+immatNeurGenes <- c("Slc6a5", "Ntrk3", "Tbr1")
+ependymalGenes <- c("Spef2", "Six3", "Tekt4", "Tmem107", "Tetk1")
+intNeurgenes <- c("Isl1", "Syt7", "Sst", "Tacr1", "En1", "Cck", "Pcbp3", "Isca1", "Tacr1", "Cacng7", "Cacna1e", "Cask", "Cdk17","Pianp","Sv2b", "Shisa6", "Ntng1", "Psd3", "Atg12", "Zdhhc22", "Slc17a7", "Rab15", "Slc17a6", "Srgap1", "Gata2", "Gabbr2", "Tceal3", "Kcnma1", "Cdkl5")
+glutaGenes <- c("Slc17a6", "Slc17a7", "Slc17a8", "Itgam", "Tcirg1", "Entpd1", "Cd180", "Ucp2", "Cmtm6", "Ski", "Fcgr3")
+nscMarkers <- c("Igfbp3", "Parp12")
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = purkinjeGenes,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "")
+p
+# ggsave(plot = p, "../reports2/stripPlots2.0.1/purkinjeGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = oligoGenes,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier)
+p
+# ggsave(plot = p, "../reports2/stripPlots2.0.1/oligoGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = oligoGenes,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier)
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/oligoGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = c(fibroblastsGenes, endothelialStalkGenes),
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier)
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/endothelialStalkGenes_fibroblastsGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = astroGenes,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier)
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/astroGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = gabaGenes,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "gabaergic neurons")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/gabaGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = microgliaGenes,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "microglia")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/microgliaGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = oligdenGenes,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "oligodendrocytes")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/oligdenGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = panNeur,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "pan Neuronaal markers")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/panNeur_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = glutaGenes,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "glutamatergic cell markers")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/glutaGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = serotoGenes,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "serotoGenes")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/serotoGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = nscMarkers,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "nscMarkers")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/nscMarkers_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = c(ependymalGenes, immatNeurGenes),
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "ependymalGenes, immatNeurGenes")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/ependymalGenes_immatNeurGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = oligdenGenes,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "oligdenGenes")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/oligdenGenes_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = ,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = ,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = ,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = ,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = ,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = ,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = ,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+p <- countPlot(countTable = count3, 
+               genes = ,
+               save = FALSE,
+               sm = sample_meta,
+               excludeSample = outlier,
+               label = "")
+p
+ggsave(plot = p, "../reports2/stripPlots2.0.1/_woOutlier.jpg", dpi = 1200, width = 10, height = 8)
+```
+
+
+```{r}
+sessionInfo()
+```

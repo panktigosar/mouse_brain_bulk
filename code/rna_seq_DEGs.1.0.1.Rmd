@@ -1,0 +1,1446 @@
+---
+title: "rna_seq_DEGs.4.0.1"
+author: "Pankti Gosar"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r, warning=F, echo=F, message=F, LoadingLibraries}
+setwd("~/UMass Medical School Dropbox/Pankti Gosar/Common/Users/Pankti/mouse_brain_bulk/code2")
+library(readr)
+library(fst)
+library(ggplot2)
+library(plyr)
+library(dplyr)
+library(tidyr)
+library(ggrepel)
+library(org.Hs.eg.db)
+library(msigdbr)
+library(rlang)
+library(edgeR)
+library(data.table)
+library(limma)
+library(Glimma)
+library(org.Mm.eg.db)
+library(tidyverse)
+library(reshape2)
+library(ggforce)
+library(lemon)
+library(ggnewscale)
+library(gridtext)
+library(gridExtra)
+library(ggtext)
+library(ggridges)
+library(scales)
+library(geomtextpath)
+library(ggpmisc)
+library(presto)
+library(msigdbr)
+library(biomaRt)
+library(AnnotationDbi)
+library(DOSE)
+library(ggtangle)
+library(GO.db)
+library(simplifyEnrichment)
+library(rrvgo)
+library(ggtree)
+library(ggnetwork)
+library(data.tree)
+library(ape)
+library(ggtreeExtra)
+
+'%!in%' <- function(x, y)!('%in%'(x, y))
+
+`%then%` <- function(a, b) {if (is.null(a)) b else a}
+
+```
+
+
+```{r}
+gff <- rtracklayer::import("~/Desktop/lawrenceLab/mouse_heart_bulk/GRCm39.114_wH21-Arep/Mus_musculus.GRCm39.114_wH21-Arep.gff3")
+gff2 <- as.data.frame(gff)
+
+gtf <- rtracklayer::import("~/Desktop/lawrenceLab/mouse_heart_bulk/GRCm39.114_wH21-Arep/Mus_musculus.GRCm39.114_wH21-Arep.gtf")
+gtf2 <- as.data.frame(gtf)
+```
+
+```{r, message=FALSE}
+rawData <- read_tsv("../data2/cts_brain_02-September-2025_16-13.txt", comment = "#")
+
+sample_meta <- read_csv("../data2/meta_mousebrain_02-September-2025_16-13.csv")
+sample_meta$type2 <- sample_meta$type
+sample_meta$type2[which(sample_meta$type=="WT" & sample_meta$clone == "F7")] <- "WT_Arep"
+sample_meta$type2[which(sample_meta$type=="WT" & sample_meta$clone == "TM")] <- "WT_TM"
+```
+
+
+```{r settingSampleNames}
+name_map <- setNames(sample_meta$sample, sample_meta$sample_file)
+
+# Identify target columns in rawData
+target_cols <- colnames(rawData)[8:19]
+
+# Rename using the map
+colnames(rawData)[8:19] <- name_map[target_cols]
+
+```
+
+
+```{r, message=FALSE, orthologsInfo}
+cd <- read_tsv("../data/HOM_MouseHumanSequence.rpt")
+cd <- cd[, 1:10]
+cd1 <- cd |> tidyr::pivot_wider(values_from = -c(`DB Class Key`), names_from = `Common Organism Name`, names_sep = ",")
+cols_to_keep <- c("DB Class Key", "NCBI Taxon ID,human", "Symbol,mouse, laboratory", "Symbol,human", "EntrezGene ID,mouse, laboratory", "EntrezGene ID,human", "Mouse MGI ID,mouse, laboratory", "HGNC ID,human", "OMIM Gene ID,human", "Genetic Location,mouse, laboratory", "Genetic Location,human", "Genome Coordinates (mouse: GRCm39 human: GRCh38),mouse, laboratory", "Genome Coordinates (mouse: GRCm39 human: GRCh38),human")
+cd1 <- cd1[, cols_to_keep]
+
+colnames(cd1) <- c("DB_Class_Key", "human_NCBITaxonID", "mouse_symbol", "human_symbol", "mouse_EntrezGeneID", "human_EntrezGeneID", "mouse_MGIID", "human_HGNCID", "human_OMIMGeneID", "mouse_GeneticLocation", "human_GeneticLocation", "mouse_GenomeCoordinates(mouse:GRCm39)", "human_GenomeCoordinates(human:GRCh38)")
+cd1$human_chr <- NA
+cd1$human_chr <- ifelse(grepl("Chr21", cd1$human_GeneticLocation), "chr21", "other")
+mouse21orthologs <- cd1[cd1$human_chr %in% "chr21", ]$mouse_symbol
+rawData$orth <- ifelse(rawData$gene_name %in% mouse21orthologs, "orth", "no")
+rawData$org <- ifelse(grepl("ENSG", rawData$Geneid), "Hs", "Mm")
+rawData$org <- ifelse(grepl("ENSG", rawData$Geneid), "Hs", "Mm")
+rawData$org[which(rawData$gene_name %in% "A-repeat")] <- "TG"
+rawData$organ <- "Brain"
+rawData$strspl <- strsplit(rawData$Chr, ";")
+rawData$Chr <- sapply(rawData$strspl, function(x) {
+  x[[1]]
+})
+rawData$strspl <- strsplit(rawData$Start, ";")
+rawData$Start <- sapply(rawData$strspl, function(x) {
+  x[[1]]
+})
+rawData$strspl <- strsplit(rawData$End, ";")
+rawData$End <- sapply(rawData$strspl, function(x) {
+  x[[1]]
+})
+rawData$strspl <- strsplit(rawData$Strand, ";")
+rawData$Strand <- sapply(rawData$strspl, function(x) {
+  x[[1]]
+})
+```
+
+
+```{r, message=FALSE, subsettingMouseGenes}
+countdata <- rawData[, c("Geneid", "Chr", "Start", "End", "Strand", "Length", "gene_name","orth", "org", "organ", "F6-AR-19Ch-A-rep", 
+                     "F7-AR-21Ch-A-rep", "F7-AR-22Br-WT", "F7-AR-7Br-A-rep", "F7-AR-9Ch-WT", "TM-100B-T21", "TM-105B-WT", 
+                     "TM-107B-T21", "TM-50B-T21", "TM-53Ch-WT", "TM-749Br-T21")]
+# "F3-AR-24Ch-A-rep", 
+rownames(countdata) <- countdata$Geneid
+mouseOnly <- countdata[countdata$org %in% c("Mm"), ]
+rownames(mouseOnly) <- mouseOnly$Geneid
+
+mmData <- base::as.data.frame.data.frame(mouseOnly[, 11:21], row.names = mouseOnly$Geneid)
+gene_metaMM <- mouseOnly[, 1:10]
+gene_metaMM$org <- ifelse(grepl("ENSG", gene_metaMM$Geneid), "Hs", "Mm")
+gene_metaMM$orth <- ifelse(gene_metaMM$gene_name %in% mouse21orthologs, "orth", "no")
+
+allData <- as.data.frame(countdata[, 11:21])
+rownames(allData) <- rownames(countdata)
+gene_meta <- countdata[, 1:10]
+
+# gene_meta <- gene_meta[, c("Geneid","Chr", "Strand", "Length", "gene_name", "org", "orth")]
+entrez_ids <- mapIds(org.Mm.eg.db, keys = gene_meta$Geneid, column = "ENTREZID", keytype = "ENSEMBL")
+# Now assign it properly, aligning to rownames or matching vector order
+gene_meta$entrez_id <- entrez_ids[match(gene_meta$Geneid, names(entrez_ids))]
+```
+
+
+```{r, messsage=F, warning=F, NormalizationByedgeR}
+dgeObj <- DGEList(counts = allData, genes = gene_meta, samples = sample_meta[2:12, ], group = sample_meta$type2)
+keep <- filterByExpr(dgeObj)
+keep[names(keep) == "A-repeat"]
+dgeObj <- dgeObj[keep, ]
+dgeObj <- calcNormFactors(dgeObj)
+counts2 <- edgeR::cpm(dgeObj, normalized.lib.sizes = TRUE,log = TRUE)
+
+
+par(mfrow = c(2, 1), mar = c(4, 4, 2, 1))
+non_normalized <- boxplot(log2(allData + 1), main = "Boxplot of non - normalized counts",
+                          xlab = "Samples", ylab = "log2 counts")
+
+normalized <- boxplot(log2(counts2 + 1), main = "Boxplot of normalized counts",
+                      xlab = "Samples", ylab = "log2 counts")
+
+par(mfrow = c(1, 1))
+```
+
+```{r, NormalizedAvgExpr}
+# a <- as.data.frame(edgeR::cpm(dgeObj, normalized.lib.sizes = TRUE,log = TRUE))
+# a$norAvg3Arep <- round((a$`F6-AR-19Ch-A-rep` + a$`F7-AR-21Ch-A-rep` + a$`F7-AR-7Br-A-rep`)/3, 2)
+# a$norAvg4t21 <- round((a$`TM-100B-T21` + a$`TM-107B-T21` + a$`TM-50B-T21` + a$`TM-749Br-T21`)/4, 2)
+# a$norAvg2TMwt <- round((a$`TM-105B-WT` + a$`TM-53Ch-WT`)/2, 2)
+# a$norAvg2F7wt <- round((a$`F7-AR-22Br-WT` + a$`F7-AR-9Ch-WT`)/2, 2)
+# a <- a[ ,13:16]
+# write.csv(a, "../data/normalizedAvgExpinSampleTypes.csv")
+```
+
+
+
+```{r, warning=F, echo=T, message=F, processingAllGenesForDEGs}
+SM <- sample_meta[2:12, c("sample", "type", "clone", "type2")]
+SM$batch <- NA
+SM$batch[which(SM$type2 %in% c("Arep", "WT_Arep"))] <- "Arep"
+SM$batch[which(SM$type2 %in% c("T21", "WT_TM"))] <- "TM"
+# SM$batch[which(SM$type %in% "Arep" & SM$clone %in% c("F6"))] <- "Arep_3"
+# SM$batch[which(is.na(SM$batch))] <- "none"
+dgeObj <- DGEList(counts = allData, genes = gene_meta, samples = SM, group = SM$type2)
+dgeObj$samples$type2 <- factor(dgeObj$samples$type2)
+dgeObj$samples$batch <- factor(dgeObj$samples$batch)
+keep <- filterByExpr(dgeObj)
+keep[names(keep) == "A-repeat"]
+dgeObj <- dgeObj[keep, ]
+dgeObj <- calcNormFactors(dgeObj)
+counts2 <- edgeR::cpm(dgeObj, normalized.lib.sizes = TRUE,log = TRUE)
+dgeObj <- estimateDisp(dgeObj, plot = T)
+design <- as.data.frame(model.matrix(~ 0 + type2, dgeObj$samples))
+colnames(design) <- c("Arep", "T21", "WT_Arep", "WT_TM")
+
+con1 <- makeContrasts(
+  Arep_vs_t21 = Arep - T21,
+  t21_vs_wt_tm = T21 - WT_TM,
+  Arep_vs_wt_arep = Arep - WT_Arep,
+  wt_Arep_vs_wt_tm = WT_Arep - WT_TM,
+  Arep_vs_4wt = Arep - ( WT_TM + WT_Arep)/2,
+  t21_vs_4wt = T21 -( WT_TM + WT_Arep)/2,
+  finalCon = (Arep - WT_Arep) - (T21 - WT_TM),
+  areplit_vs_dislit = (Arep + WT_Arep) - (T21 + WT_TM),
+  # Arep_vs_others = (Arep_1 + Arep_2)/2 - ((WT_Arep + T21 + WT_TM) / 3),
+  # Arep_comp = Arep_2 - Arep_1,
+  levels = design)
+
+# con1 <- makeContrasts(
+#   Arep_vs_t21 = type2Arep - type2T21,
+#   t21_vs_wt_tm = type2T21 - type2WT_TM,
+#   Arep_vs_wt_arep = type2Arep - type2WT_Arep,
+#   wt_Arep_vs_wt_tm = type2WT_Arep - type2WT_TM,
+#   Arep_vs_4wt = type2Arep - ( type2WT_TM + type2WT_Arep)/2,
+#   t21_vs_4wt = type2T21 -( type2WT_TM + type2WT_Arep)/2,
+#   finalCon = (type2Arep - type2WT_Arep) - ( type2T21 - type2WT_TM),
+#   # Arep_vs_t21_corr = (Arep - WT_Arep) - (T21 - WT_TM),
+#   # Arep_vs_others = (Arep_1 + Arep_2)/2 - ((WT_Arep + T21 + WT_TM) / 3),
+#   # Arep_comp = Arep_2 - Arep_1,
+#   levels = design)
+
+# con1 <- makeContrasts(
+#   Arep_vs_t21 = Arep - T21,
+#   t21_vs_wt_tm = T21 - WT_TM,
+#   Arep_vs_wt_arep = Arep - WT_Arep,
+#   wt_Arep_vs_wt_tm = WT_Arep - WT_TM,
+#   Arep_vs_4wt = Arep - ( WT_TM + WT_Arep)/2,
+#   t21_vs_4wt = T21 -( WT_TM + WT_Arep)/2,
+#   finalCon = (Arep - WT_Arep) - (T21 - WT_TM),
+#   # Arep_vs_t21_corr = (Arep - WT_Arep) - (T21 - WT_TM),
+#   # Arep_vs_others = (Arep_1 + Arep_2)/2 - ((WT_Arep + T21 + WT_TM) / 3),
+#   # Arep_comp = Arep_2 - Arep_1,
+#   levels = design)
+fit <- glmQLFit(dgeObj, design, plot = TRUE, robust = T)
+# fit <- glmQLFit(dgeObj, design, plot = TRUE, robust = T)
+
+```
+
+```{r, messsage=F, warning=F, PCA_Allgenes_w/oF3Sample}
+# Compute row variance (across samples for each gene)
+gene_var <- apply(counts2, 1, var)
+
+# Get the top 500 most variable genes
+top_genes <- names(sort(gene_var, decreasing = TRUE))[1:500]
+pca_data <- prcomp(t(counts2[top_genes, ]), scale. = TRUE)
+# Extract variance explained
+var_explained <- pca_data$sdev^2 / sum(pca_data$sdev^2) * 100
+```
+
+Genes that influence PCs
+
+```{r}
+loadings <- pca_data$rotation
+topPC1 <- sort(abs(loadings[, "PC1"]), decreasing = TRUE)[1:50]
+topPC1_genes <- names(topPC1)
+topPC1_gene_meta <- gene_meta[gene_meta$Geneid %in% topPC1_genes, ]
+
+topPC2 <- sort(abs(loadings[, "PC2"]), decreasing = TRUE)[1:50]
+topPC2_genes <- names(topPC2)
+topPC2_gene_meta <- gene_meta[gene_meta$Geneid %in% topPC2_genes, ]
+
+# Remove rows with missing Entrez IDs
+topPC2_gene_meta <- topPC2_gene_meta[!is.na(topPC2_gene_meta$entrez_id), ]
+data_sig_4 <- topPC2_gene_meta #[topPC2_gene_meta$FDR < 0.2 & topPC2_gene_meta$org %in% "Mm",]
+ana_res_4 <- goana(de = data_sig_4$entrez_id, 
+                   species = "Mm",
+                   universe = gene_meta$entrez_id, 
+                   # covariate = gene_meta$AveExpr,
+                   restrict.universe = T,
+                   geneid = gene_meta$gene_name,
+                   convert = T)
+ana_res_4 <- ana_res_4[order(ana_res_4$P.DE), ]
+ana_res_4$percent <- ana_res_4$DE/ana_res_4$N * 100
+top_bp_4 <- ana_res_4[ana_res_4$N <= 550 & ana_res_4$N > 5 & ana_res_4$Ont == "BP" & ana_res_4$P.DE < 0.05,]
+# top_bp1 <- ana_res_4[ana_res_4$DE > 5 & ana_res_4$Ont == "BP" & ana_res_4$P.DE < 0.05,]
+
+ggplot(top_bp_4[1:30,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "PC2: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_4[31:60,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "PC2: BP[31:60]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+
+topPC3 <- sort(abs(loadings[, "PC3"]), decreasing = TRUE)[1:50]
+topPC3_genes <- names(topPC3)
+topPC3_gene_meta <- gene_meta[gene_meta$Geneid %in% topPC3_genes, ]
+
+
+# Remove rows with missing Entrez IDs
+topPC3_gene_meta <- topPC3_gene_meta[!is.na(topPC3_gene_meta$entrez_id), ]
+data_sig_4 <- topPC3_gene_meta #[topPC3_gene_meta$FDR < 0.2 & topPC3_gene_meta$org %in% "Mm",]
+ana_res_4 <- goana(de = data_sig_4$entrez_id, 
+                   species = "Mm",
+                   universe = gene_meta$entrez_id, 
+                   # covariate = gene_meta$AveExpr,
+                   restrict.universe = T,
+                   geneid = gene_meta$gene_name,
+                   convert = T)
+ana_res_4 <- ana_res_4[order(ana_res_4$P.DE), ]
+ana_res_4$percent <- ana_res_4$DE/ana_res_4$N * 100
+top_bp_4 <- ana_res_4[ana_res_4$N <= 550 & ana_res_4$N > 5 & ana_res_4$Ont == "BP" & ana_res_4$P.DE < 0.05,]
+# top_bp1 <- ana_res_4[ana_res_4$DE > 5 & ana_res_4$Ont == "BP" & ana_res_4$P.DE < 0.05,]
+
+ggplot(top_bp_4[1:30,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "PC3: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_4[31:60,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "PC3: BP[31:60]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+topPC4 <- sort(abs(loadings[, "PC4"]), decreasing = TRUE)[1:50]
+topPC4_genes <- names(topPC4)
+topPC4_gene_meta <- gene_meta[gene_meta$Geneid %in% topPC4_genes, ]
+
+
+# Remove rows with missing Entrez IDs
+topPC4_gene_meta <- topPC4_gene_meta[!is.na(topPC4_gene_meta$entrez_id), ]
+data_sig_4 <- topPC4_gene_meta #[topPC4_gene_meta$FDR < 0.2 & topPC4_gene_meta$org %in% "Mm",]
+ana_res_4 <- goana(de = data_sig_4$entrez_id, 
+                   species = "Mm",
+                   universe = gene_meta$entrez_id, 
+                   # covariate = gene_meta$AveExpr,
+                   restrict.universe = T,
+                   geneid = gene_meta$gene_name,
+                   convert = T)
+ana_res_4 <- ana_res_4[order(ana_res_4$P.DE), ]
+ana_res_4$percent <- ana_res_4$DE/ana_res_4$N * 100
+top_bp_4 <- ana_res_4[ana_res_4$N <= 550 & ana_res_4$N > 5 & ana_res_4$Ont == "BP" & ana_res_4$P.DE < 0.05,]
+# top_bp1 <- ana_res_4[ana_res_4$DE > 5 & ana_res_4$Ont == "BP" & ana_res_4$P.DE < 0.05,]
+
+ggplot(top_bp_4[1:30,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "PC4: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_4[31:60,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "PC4: BP[31:60]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+```
+
+
+# 5 Arep vs 5 T21
+
+```{r, Arep_vs_t21}
+res <- glmQLFTest(glmfit = fit, contrast = con1[ , "Arep_vs_t21"])
+
+top_DEGs_1 <- as.data.frame(topTags(res, n = Inf,  adjust.method = "BH"))
+colnames(top_DEGs_1) <- c("Geneid", "Chr", "Start", "End", "Strand", "Length" ,"gene_name", "orth", "org", "organ", "entrez_id", "logFC", "logCPM","F","PValue" ,"FDR")
+top_DEGs_1$FDR2 <- NA
+top_DEGs_1$FDR2[which(top_DEGs_1$org=="TG")] <- p.adjust(top_DEGs_1$PValue[which(top_DEGs_1$org=="TG")], method="BH")
+top_DEGs_1$FDR2[which(top_DEGs_1$org=="Hs")] <- p.adjust(top_DEGs_1$PValue[which(top_DEGs_1$org=="Hs")], method="BH")
+top_DEGs_1$FDR2[which(top_DEGs_1$org=="Mm")] <- p.adjust(top_DEGs_1$PValue[which(top_DEGs_1$org=="Mm")], method="BH")
+desired_order <- c("Mm", "Hs", "TG")
+top_DEGs_1$org <- factor(top_DEGs_1$org, levels = desired_order)
+top_DEGs_1 <- top_DEGs_1[order(top_DEGs_1$org), ]
+bb_size <- seq(from = plyr::round_any(min(na.omit(-log10(top_DEGs_1[["FDR2"]]))), .01, f = floor),
+               to = plyr::round_any(max(na.omit(-log10(top_DEGs_1[["FDR2"]]))), .01, f = ceiling),
+               length.out = 5)
+bb_color <- round(seq(from = min(na.omit(top_DEGs_1[["logCPM"]])),
+                      to = max(na.omit(top_DEGs_1[["logCPM"]])), length.out = 5))
+top_DEGs_1$sig <- ifelse(top_DEGs_1$FDR2 <= 0.1, "sig", "notS")
+desired_order <- c("no", "orth")
+top_DEGs_1$orth <- factor(top_DEGs_1$orth, levels = desired_order)
+top_DEGs_1 <- top_DEGs_1[order(top_DEGs_1$orth), ]
+yinth <- top_DEGs_1[which.max(top_DEGs_1[top_DEGs_1$sig == "sig" & top_DEGs_1$org == "Hs", ]$FDR2), "PValue"]
+yintm <- top_DEGs_1[which.max(top_DEGs_1[top_DEGs_1$sig == "sig" & top_DEGs_1$org == "Mm", ]$FDR2), "PValue"]
+
+top_DEGs_1 <- top_DEGs_1[top_DEGs_1$logCPM >= 0, ]
+summary_label <- paste0(
+  "Significant(FDR < 0.1): ", dim(top_DEGs_1[top_DEGs_1$sig %in% "sig" & top_DEGs_1$org %!in% "Mm", ])[[1]])
+
+# p <- 
+ggplot(top_DEGs_1[top_DEGs_1$org %!in% "Mm", ], aes(x=logFC, y=-log10(PValue), fill=logCPM, cex=-log10(PValue), 
+                                                 label=gene_name))  +
+  geom_hline(aes(yintercept = -log10(yinth), color = "black"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  # geom_point(data = subset(top_DEGs_1, org =="Mm"), aes(color = orth), shape = 21) + 
+  geom_point(data = subset(top_DEGs_1, org =="Hs"), aes(color = org), shape = 23) +
+  geom_point(data = subset(top_DEGs_1, org =="TG"), shape = 24) +
+  scale_color_manual(values=c("no"="transparent","orth" ="red"), name="Ortholog", labels=c("Not 21 ortholog", "Human 21 ortholog")) +
+  ggnewscale::new_scale_color() +
+  # scale_color_manual(values=c("orth"="red","no"="black")) +
+  scale_fill_gradient2(low="blue", high="yellow3", mid = "green")+
+  scale_fill_gradientn(values=c(1, 0), colours=c("yellow3", "green", "blue"),
+                       limits = c(floor(min(na.omit(top_DEGs_1[["logCPM"]]))),
+                                  ceiling(max(na.omit(top_DEGs_1[["logCPM"]])))),
+                       breaks=bb_color) +
+  scale_x_symmetric() +
+  ggtitle("Volcano plot - Human") +
+  ylab(paste0("-log10(PValue)")) +
+  annotate("text", 
+           x = max(top_DEGs_1$logFC, na.rm = TRUE) * 0.7,
+           y = max(-log10(top_DEGs_1$PValue), na.rm = TRUE) * 0.6,
+           label = summary_label, 
+           hjust = 1, vjust = 1,
+           size = 3, 
+           fontface = "italic",
+           color = "black") +
+  theme_bw() 
+
+summary_label <- paste0(
+  "Significant(FDR < 0.1): ", dim(top_DEGs_1[top_DEGs_1$sig %in% "sig" & top_DEGs_1$org %in% "Mm", ])[[1]])
+
+# p <- 
+ggplot(top_DEGs_1[top_DEGs_1$org %in% "Mm", ], aes(x=logFC, y=-log10(PValue), fill=logCPM, cex=-log10(PValue), 
+                                                 label=gene_name))  +
+  geom_hline(aes(yintercept = -log10(yintm), color = "black"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  geom_point(data = subset(top_DEGs_1, org =="Mm"), aes(color = orth), shape = 21) +
+  # geom_point(data = subset(top_DEGs_1, org =="Hs"), aes(color = org), shape = 23) +
+  # geom_point(data = subset(top_DEGs_1, org =="TG"), shape = 24) +
+  scale_color_manual(values=c("no"="transparent","orth" ="red"), name="Ortholog", labels=c("Not 21 ortholog", "Human 21 ortholog")) +
+  ggnewscale::new_scale_color() +
+  # scale_color_manual(values=c("orth"="red","no"="black")) +
+  scale_fill_gradient2(low="blue", high="yellow3", mid = "green")+
+  scale_fill_gradientn(values=c(1, 0), colours=c("yellow3", "green", "blue"),
+                       limits = c(floor(min(na.omit(top_DEGs_1[["logCPM"]]))),
+                                  ceiling(max(na.omit(top_DEGs_1[["logCPM"]])))),
+                       breaks=bb_color) +
+  scale_x_symmetric() +
+  ggtitle("Volcano plot - Mouse") +
+  ylab(paste0("-log10(PValue)")) +
+  annotate("text", 
+           x = max(top_DEGs_1$logFC, na.rm = TRUE) * 0.7,
+           y = max(-log10(top_DEGs_1$PValue), na.rm = TRUE) * 0.6,
+           label = summary_label, 
+           hjust = 1, vjust = 1,
+           size = 3, 
+           fontface = "italic",
+           color = "black") +
+  theme_bw()
+# # 1 Significant genes
+# top_DEGs_1 <- top_DEGs_1[order(top_DEGs_1$FDR2),]
+# write.csv(top_DEGs_1, "../reports/rep1/Arep-T21_sigGenes.csv")
+# data_sig <- top_DEGs_1[top_DEGs_1$FDR2 < 0.2 & top_DEGs_1$org %in% "Mm",]
+
+top_DEGs_1$FDR <- top_DEGs_1$FDR2
+top_DEGs_1$FDR2 <- NULL
+sig0.1_1 <- top_DEGs_1$gene_name[top_DEGs_1$FDR <= 0.1 & top_DEGs_1$org == "Mm"]
+sig0.2_1 <- top_DEGs_1$gene_name[top_DEGs_1$FDR <= 0.2 & top_DEGs_1$FDR > 0.1 & top_DEGs_1$org == "Mm"]
+
+print("Significant DEGs at FDR <= 0.1: ")
+sig0.1_1
+print("Significant DEGs at FDR <= 0.2: ")
+sig0.2_1
+```
+
+```{r, gsea_1}
+# Remove rows with missing Entrez IDs
+top_DEGs_1 <- top_DEGs_1[!is.na(top_DEGs_1$entrez_id), ]
+data_sig_1 <- top_DEGs_1[top_DEGs_1$FDR < 0.2 & top_DEGs_1$org %in% "Mm",]
+# data_sig_1 <- top_DEGs_1[top_DEGs_1$FDR2 < 0.1,]
+# kegg_results_sig <- kegga(data_sig_1$entrez_id, species = "Mm", covariate = top_DEGs_1$AveExpr, universe = top_DEGs_1$entrez_id, restrict.universe = T)
+up <- as.character(data_sig_1[data_sig_1$logFC >= 0 & data_sig_1$org %in% "Mm", ]$entrez_id)
+down <- as.character(data_sig_1[data_sig_1$logFC < 0 & data_sig_1$org %in% "Mm", ]$entrez_id)
+
+ana_res_1 <- goana(de = c(up, down), 
+                   species = "Mm",
+                   universe = top_DEGs_1$entrez_id, 
+                   covariate = top_DEGs_1$AveExpr,
+                   restrict.universe = T,
+                   geneid = top_DEGs_1$gene_name,
+                   convert = T)
+ana_res_1 <- ana_res_1[order(ana_res_1$P.DE), ]
+ana_res_1$percent <- ana_res_1$DE/ana_res_1$N * 100
+```
+
+```{r, graph_1}
+top_bp_1 <- ana_res_1[ana_res_1$N <= 550 & ana_res_1$N > 5 & ana_res_1$Ont == "BP" & ana_res_1$P.DE < 0.05,]
+# top_bp1 <- ana_res_1[ana_res_1$DE > 5 & ana_res_1$Ont == "BP" & ana_res_1$P.DE < 0.05,]
+
+ggplot(top_bp_1[1:30,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_1[31:60,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[31:60]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_1[61:90,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[31:60]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+```
+
+
+```{r}
+# m2_gene_sets <- msigdbr(species = "Mus musculus", collection = "C2", subcollection = "CP:REACTOME")
+# entrez_ids <- mapIds(org.Mm.eg.db, keys = m2_gene_sets$ensembl_gene, column = "ENTREZID", keytype = "ENSEMBL")
+# # Now assign it properly, aligning to rownames or matching vector order
+# m2_gene_sets$entrez_id <- NA
+# m2_gene_sets$entrez_id <- entrez_ids[match(m2_gene_sets$ensembl_gene, names(entrez_ids))]
+# # Remove rows with missing Entrez IDs
+# m2_gene_sets <- m2_gene_sets[!is.na(m2_gene_sets$entrez_id), ]
+# reactome_list <- m2_gene_sets[, c("entrez_id", "gs_name", "gs_id")] %>% #, "gs_id"
+#   distinct() # %>%
+#   # rename(Geneid = ensembl_gene, Pathway = gs_name)
+# # colnames(reactome_list) <- c("GeneID", "PathName", "PathID") #, "gs_id"
+# 
+# # reactome_pathNmaes <- m2_gene_sets[, c("gs_id", "ensembl_gene")] %>% #, "gs_id"
+#   # distinct()
+# # Step 3: Filter for genes in both input and universe
+# valid_universe <- as.character(intersect(top_DEGs_1$Geneid, reactome_list$Geneid))
+# valid_genes <- as.character(intersect(data_sig_1$Geneid, valid_universe))
+# covariate <- top_DEGs_1$logFC
+# universe <- top_DEGs_1$Geneid
+# covariate_vector <- setNames(top_DEGs_1$logFC, valid_universe)
+# kegg_result <- kegga(as.character(data_sig_1$entrez_id), 
+#                      # species = "Mm", 
+#                      # covariate = top_DEGs_1$logCPM, 
+#                      universe = as.character(top_DEGs_1$entrez_id),
+#                      # restrict.universe = TRUE, 
+#                      # gene.pathway = reactome_list
+#                      )
+# kegg_result <- kegga.default(de = data_sig_1$entrez_id,
+#                           # species = "Mm",
+#                           # covariate = top_DEGs_1$logCPM,
+#                           # universe = top_DEGs_1$entrez_id, 
+#                           convert = T, 
+#                           # restrict.universe = TRUE,
+#                           gene.pathway = reactome_list[, c("GeneID", "PathID")],
+#                           pathway.names = reactome_list[, c("GeneID", "PathName")],
+#                           plot = TRUE
+#                           )
+# 
+# kegg_result$Pathway <- rownames(kegg_result)
+# kegg_result$Pathway <- gsub("^REACTOME_", "", kegg_result$Pathway)
+# kegg_result$Pathway <- gsub("_", " ", kegg_result$Pathway)
+# head(kegg_result)
+# kegg_result <- kegg_result[order(kegg_result$P.DE), ]
+# kegg_result$percent <- kegg_result$DE/kegg_result$N * 100
+# 
+# top_bp <- kegg_result[kegg_result$N <= 550 & kegg_result$DE > 5 & kegg_result$P.DE < 0.05,]
+# # top_bp1 <- kegg_result[kegg_result$DE > 5 & v$P.DE < 0.05,]
+# 
+# p <- ggplot(top_bp[1:30,], aes(x = reorder(Pathway, -log10(P.DE)), y = -log10(P.DE))) +
+#   geom_point(aes(size = percent), color = "darkred") +
+#   coord_flip() +
+#   labs(title = "Top Enriched Reactome Terms T21 Vs Arep", y = "-log10(P.DE)", x = "percent") +
+#   theme_minimal()+
+#   theme(plot.background = element_rect(fill = "white"),
+#         axis.text.y = ggtext::element_markdown())
+# p
+```
+fit_kegga <- kegga(
+  geneid   = as.character(data_sig_1$entrez_id),
+  species  = "Mm",
+  universe = as.character(top_DEGs_1$entrez_id),
+  restrict.universe = TRUE,
+  gene.pathway = reactome_list
+)
+top_pathways <- topKEGG(fit_kegga, number = 10)   # top 10
+
+# Significant DEGs
+sig_genes <- as.character(data_sig_1$entrez_id)
+
+# Iterate through top pathways
+pathway_hits <- lapply(names(reactome_list), function(pathway) {
+  overlap <- intersect(reactome_list[[pathway]], sig_genes)
+  if (length(overlap) > 0) {
+    data.frame(
+      pathway = pathway,
+      entrez_id = overlap,
+      logFC = top_DEGs_1$logFC[match(overlap, top_DEGs_1$entrez_id)],
+      direction = ifelse(
+        top_DEGs_1$logFC[match(overlap, top_DEGs_1$entrez_id)] > 0,
+        "Up", "Down"
+      )
+    )
+  }
+})
+pathway_hits <- do.call(rbind, pathway_hits)
+head(pathway_hits)
+
+```{r}
+# m5_gene_sets <- msigdbr(species = "Mus musculus", collection = "C5")
+# entrez_ids <- mapIds(org.Mm.eg.db, keys = m5_gene_sets$ensembl_gene, column = "ENTREZID", keytype = "ENSEMBL")
+# # Now assign it properly, aligning to rownames or matching vector order
+# m5_gene_sets$entrez_id <- NA
+# m5_gene_sets$entrez_id <- entrez_ids[match(m5_gene_sets$ensembl_gene, names(entrez_ids))]
+# # Remove rows with missing Entrez IDs
+# m5_gene_sets <- m5_gene_sets[!is.na(m5_gene_sets$entrez_id), ]
+# 
+# reactome_list <- m5_gene_sets[, c("entrez_id", "gs_name", "gs_id")] %>% #, "gs_id"
+#   distinct() # %>%
+#   # rename(Geneid = ensembl_gene, Pathway = gs_name)
+# colnames(reactome_list) <- c("GeneID", "PathName", "PathID") #, "gs_id"
+# 
+# # reactome_pathNmaes <- m5_gene_sets[, c("gs_id", "ensembl_gene")] %>% #, "gs_id"
+#   # distinct()
+# # Step 3: Filter for genes in both input and universe
+# valid_universe <- as.character(intersect(top_DEGs_1$Geneid, reactome_list$Geneid))
+# valid_genes <- as.character(intersect(data_sig_1$Geneid, valid_universe))
+# covariate <- top_DEGs_1$logFC
+# universe <- top_DEGs_1$Geneid
+# covariate_vector <- setNames(top_DEGs_1$logFC, valid_universe)
+# kegg_result <- kegga(as.character(data_sig_1$entrez_id), species = "Mm", covariate = top_DEGs_1$logCPM, universe = as.character(top_DEGs_1$entrez_id), restrict.universe = TRUE, gene.pathway = reactome_list)
+# 
+# # kegg_result <- kegga.default(de = data_sig_1$entrez_id,
+# #                           # species = "Mm",
+# #                           # covariate = top_DEGs_1$logCPM,
+# #                           # universe = top_DEGs_1$entrez_id, 
+# #                           convert = T, 
+# #                           # restrict.universe = TRUE,
+# #                           gene.pathway = reactome_list[, c("GeneID", "PathID")],
+# #                           pathway.names = reactome_list[, c("GeneID", "PathName")],
+# #                           plot = TRUE
+# #                           )
+# 
+# kegg_result$Pathway <- rownames(kegg_result)
+# kegg_result$Pathway <- gsub("^REACTOME_", "", kegg_result$Pathway)
+# kegg_result$Pathway <- gsub("_", " ", kegg_result$Pathway)
+# head(kegg_result)
+# kegg_result <- kegg_result[order(kegg_result$P.DE), ]
+# kegg_result$percent <- kegg_result$DE/kegg_result$N * 100
+# 
+# top_bp <- kegg_result[kegg_result$N <= 550 & kegg_result$DE > 5 & kegg_result$P.DE < 0.05,]
+# # top_bp1 <- kegg_result[kegg_result$DE > 5 & v$P.DE < 0.05,]
+# 
+# p <- ggplot(top_bp[1:30,], aes(x = reorder(Pathway, -log10(P.DE)), y = -log10(P.DE))) +
+#   geom_point(aes(size = percent), color = "darkred") +
+#   coord_flip() +
+#   labs(title = "Top Enriched Reactome Terms T21 Vs Arep", y = "-log10(P.DE)", x = "percent") +
+#   theme_minimal()+
+#   theme(plot.background = element_rect(fill = "white"),
+#         axis.text.y = ggtext::element_markdown())
+# p
+```
+
+# 5 Arep Vs 2 WT
+
+```{r, warning=F, echo=T, message=F, chunk_2}
+res <- glmQLFTest(glmfit = fit, contrast = con1[ , "Arep_vs_wt_arep"])
+
+top_DEGs_2 <- as.data.frame(topTags(res, n = Inf,  adjust.method = "BH"))
+colnames(top_DEGs_2) <- c("Geneid", "Chr", "Start", "End", "Strand", "Length" ,"gene_name", "orth", "org", "organ", "entrez_id", "logFC", "logCPM","F","PValue" ,"FDR")
+top_DEGs_2$FDR2 <- NA
+top_DEGs_2$FDR2[which(top_DEGs_2$org=="TG")] <- p.adjust(top_DEGs_2$PValue[which(top_DEGs_2$org=="TG")], method="BH")
+top_DEGs_2$FDR2[which(top_DEGs_2$org=="Hs")] <- p.adjust(top_DEGs_2$PValue[which(top_DEGs_2$org=="Hs")], method="BH")
+top_DEGs_2$FDR2[which(top_DEGs_2$org=="Mm")] <- p.adjust(top_DEGs_2$PValue[which(top_DEGs_2$org=="Mm")], method="BH")
+desired_order <- c("Mm", "Hs", "TG")
+top_DEGs_2$org <- factor(top_DEGs_2$org, levels = desired_order)
+top_DEGs_2 <- top_DEGs_2[order(top_DEGs_2$org), ]
+bb_size <- seq(from = plyr::round_any(min(na.omit(-log10(top_DEGs_2[["FDR"]]))), .01, f = floor),
+               to = plyr::round_any(max(na.omit(-log10(top_DEGs_2[["FDR"]]))), .01, f = ceiling),
+               length.out = 5)
+bb_color <- round(seq(from = min(na.omit(top_DEGs_2[["logCPM"]])),
+                      to = max(na.omit(top_DEGs_2[["logCPM"]])), length.out = 5))
+top_DEGs_2$sig <- ifelse(top_DEGs_2$FDR2 <= 0.1, "sig", "notS")
+desired_order <- c("no", "orth")
+top_DEGs_2$orth <- factor(top_DEGs_2$orth, levels = desired_order)
+top_DEGs_2 <- top_DEGs_2[order(top_DEGs_2$orth), ]
+yintm <- top_DEGs_2[which.max(top_DEGs_2[top_DEGs_2$sig == "sig" & top_DEGs_2$org == "Mm", ]$FDR2), "PValue"]
+
+top_DEGs_2 <- top_DEGs_2[top_DEGs_2$logCPM >= 0,]
+summary_label <- paste0(
+  "Significant(FDR < 0.1): ", dim(top_DEGs_2[top_DEGs_2$sig %in% "sig" & top_DEGs_2$org %in% "Mm", ])[[1]])
+
+# p <- 
+ggplot(top_DEGs_2[top_DEGs_2$org %in% "Mm", ], aes(x=logFC, y=-log10(PValue), fill=logCPM, cex=-log10(PValue), 
+                                                 label=gene_name))  +
+  geom_hline(aes(yintercept = -log10(yintm), color = "black"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  geom_point(data = subset(top_DEGs_2, org =="Mm"), aes(color = orth), shape = 21) + 
+  # geom_point(data = subset(top_DEGs_2, org =="Hs"), aes(color = org), shape = 23) +
+  # geom_point(data = subset(top_DEGs_2, org =="TG"), shape = 24) +
+  scale_color_manual(values=c("no"="transparent","orth" ="red"), name="Ortholog", labels=c("Not 21 ortholog", "Human 21 ortholog")) +
+  ggnewscale::new_scale_color() +
+  # scale_color_manual(values=c("orth"="red","no"="black")) +
+  scale_fill_gradient2(low="blue", high="yellow3", mid = "green")+
+  scale_fill_gradientn(values=c(1, 0), colours=c("yellow3", "green", "blue"),
+                       limits = c(floor(min(na.omit(top_DEGs_2[["logCPM"]]))),
+                                  ceiling(max(na.omit(top_DEGs_2[["logCPM"]])))),
+                       breaks=bb_color) +
+  scale_x_symmetric() +
+  ggtitle("Volcano plot") +
+  ylab(paste0("-log10(PValue)")) +
+  annotate("text", 
+           x = max(top_DEGs_2$logFC, na.rm = TRUE) * 0.7,
+           y = max(-log10(top_DEGs_2$PValue), na.rm = TRUE) * 0.6,
+           label = summary_label, 
+           hjust = 1, vjust = 1,
+           size = 3, 
+           fontface = "italic",
+           color = "black") +
+  theme_bw() 
+
+# # 1 Significant genes
+# top_DEGs_2 <- top_DEGs_2[order(top_DEGs_2$FDR2),]
+# write.csv(top_DEGs_2, "../reports/rep1/Arep-2WT_sigGenes.csv")
+# data_sig_1 <- top_DEGs_2[top_DEGs_2$FDR2 < 0.2 & top_DEGs_2$org %in% "Mm",]
+
+top_DEGs_2$FDR <- top_DEGs_2$FDR2
+top_DEGs_2$FDR2 <- NULL
+sig0.1_2 <- top_DEGs_2$gene_name[top_DEGs_2$FDR <= 0.1 & top_DEGs_2$org == "Mm"]
+sig0.2_2 <- top_DEGs_2$gene_name[top_DEGs_2$FDR <= 0.2 & top_DEGs_2$org == "Mm"]
+
+print("Significant DEGs at FDR <= 0.1: ")
+sig0.1_2
+print("Significant DEGs at FDR <= 0.2: ")
+sig0.2_2
+
+```
+
+
+```{r, gsea_2}
+# Remove rows with missing Entrez IDs
+top_DEGs_2 <- top_DEGs_2[!is.na(top_DEGs_2$entrez_id), ]
+data_sig_2 <- top_DEGs_2[top_DEGs_2$FDR < 0.2 & top_DEGs_2$org %in% "Mm",]
+# data_sig <- top_DEGs_2[top_DEGs_2$FDR2 < 0.1,]
+# kegg_results_sig <- kegga(data_sig$entrez_id, species = "Mm", covariate = top_DEGs_2$AveExpr, universe = top_DEGs_2$entrez_id, restrict.universe = T)
+
+ana_res_2 <- goana(de = data_sig_2$entrez_id, 
+                   species = "Mm",
+                   universe = top_DEGs_2$entrez_id, 
+                   covariate = top_DEGs_2$AveExpr,
+                   restrict.universe = T,
+                   geneid = top_DEGs_2$gene_name,
+                   convert = T)
+ana_res_2 <- ana_res_2[order(ana_res_2$P.DE), ]
+ana_res_2$percent <- ana_res_2$DE/ana_res_2$N * 100
+```
+
+
+```{r, graph_2}
+top_bp_2 <- ana_res_2[ana_res_2$N <= 550 & ana_res_2$N > 5 & ana_res_2$Ont == "BP" & ana_res_2$P.DE < 0.05,]
+# top_bp1 <- ana_res_2[ana_res_2$DE > 5 & ana_res_2$Ont == "BP" & ana_res_2$P.DE < 0.05,]
+
+ggplot(top_bp_2[1:30,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_2[31:60,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+```
+
+
+# 5 T21 Vs 3 WT
+
+```{r, warning=F, echo=T, message=F, chunk_3}
+res <- glmQLFTest(glmfit = fit, contrast = con1[ , "t21_vs_wt_tm"])
+top_DEGs_3 <- as.data.frame(topTags(res, n = Inf,  adjust.method = "BH"))
+colnames(top_DEGs_3) <- c("Geneid", "Chr", "Start", "End", "Strand", "Length" ,"gene_name", "orth", "org", "organ", "entrez_id", "logFC", "logCPM","F","PValue" ,"FDR")
+top_DEGs_3$FDR2 <- NA
+top_DEGs_3$FDR2[which(top_DEGs_3$org=="TG")] <- p.adjust(top_DEGs_3$PValue[which(top_DEGs_3$org=="TG")], method="BH")
+top_DEGs_3$FDR2[which(top_DEGs_3$org=="Hs")] <- p.adjust(top_DEGs_3$PValue[which(top_DEGs_3$org=="Hs")], method="BH")
+top_DEGs_3$FDR2[which(top_DEGs_3$org=="Mm")] <- p.adjust(top_DEGs_3$PValue[which(top_DEGs_3$org=="Mm")], method="BH")
+desired_order <- c("Mm", "Hs", "TG")
+top_DEGs_3$org <- factor(top_DEGs_3$org, levels = desired_order)
+top_DEGs_3 <- top_DEGs_3[order(top_DEGs_3$org), ]
+bb_size <- seq(from = plyr::round_any(min(na.omit(-log10(top_DEGs_3[["FDR2"]]))), .01, f = floor),
+               to = plyr::round_any(max(na.omit(-log10(top_DEGs_3[["FDR2"]]))), .01, f = ceiling),
+               length.out = 5)
+bb_color <- round(seq(from = min(na.omit(top_DEGs_3[["logCPM"]])),
+                      to = max(na.omit(top_DEGs_3[["logCPM"]])), length.out = 5))
+top_DEGs_3$sig <- ifelse(top_DEGs_3$FDR2 <= 0.1, "sig", "notS")
+desired_order <- c("no", "orth")
+top_DEGs_3$orth <- factor(top_DEGs_3$orth, levels = desired_order)
+top_DEGs_3 <- top_DEGs_3[order(top_DEGs_3$orth), ]
+yintm <- top_DEGs_3[which.max(top_DEGs_3[top_DEGs_3$sig == "sig" & top_DEGs_3$org == "Mm", ]$FDR2), "PValue"]
+
+top_DEGs_3 <- top_DEGs_3[top_DEGs_3$logCPM >= 0,]
+summary_label <- paste0(
+  "Significant(FDR < 0.1): ", dim(top_DEGs_3[top_DEGs_3$sig %in% "sig" & top_DEGs_3$org %in% "Mm", ])[[1]])
+
+# p <- 
+ggplot(top_DEGs_3[top_DEGs_3$org %in% "Mm", ], aes(x=logFC, y=-log10(PValue), fill=logCPM, cex=-log10(PValue), 
+                                                 label=gene_name))  +
+  # geom_hline(aes(yintercept = -log10(yintm), color = "black"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  geom_point(data = subset(top_DEGs_3, org =="Mm"), aes(color = orth), shape = 21) + 
+  # geom_point(data = subset(top_DEGs_3, org =="Hs"), aes(color = org), shape = 23) +
+  # geom_point(data = subset(top_DEGs_3, org =="TG"), shape = 24) +
+  scale_color_manual(values=c("no"="transparent","orth" ="red"), name="Ortholog", labels=c("Not 21 ortholog", "Human 21 ortholog")) +
+  ggnewscale::new_scale_color() +
+  # scale_color_manual(values=c("orth"="red","no"="black")) +
+  scale_fill_gradient2(low="blue", high="yellow3", mid = "green")+
+  scale_fill_gradientn(values=c(1, 0), colours=c("yellow3", "green", "blue"),
+                       limits = c(floor(min(na.omit(top_DEGs_3[["logCPM"]]))),
+                                  ceiling(max(na.omit(top_DEGs_3[["logCPM"]])))),
+                       breaks=bb_color) +
+  scale_x_symmetric() +
+  ggtitle("Volcano plot") +
+  ylab(paste0("-log10(PValue)")) +
+  annotate("text", 
+           x = max(top_DEGs_3$logFC, na.rm = TRUE) * 0.7,
+           y = max(-log10(top_DEGs_3$PValue), na.rm = TRUE) * 0.6,
+           label = summary_label, 
+           hjust = 1, vjust = 1,
+           size = 3, 
+           fontface = "italic",
+           color = "black") +
+  theme_bw() 
+
+# # 1 Significant genes
+# top_DEGs_3 <- top_DEGs_3[order(top_DEGs_3$FDR2),]
+# write.csv(top_DEGs_3, "../reports/rep1/T21-2WT_sigGenes.csv")
+# data_sig <- top_DEGs_3[top_DEGs_3$FDR2 < 0.2 & top_DEGs_3$org %in% "Mm",]
+
+top_DEGs_3$FDR <- top_DEGs_3$FDR2
+top_DEGs_3$FDR2 <- NULL
+sig0.1_3 <- top_DEGs_3$gene_name[top_DEGs_3$FDR <= 0.1 & top_DEGs_3$org == "Mm"]
+sig0.2_3 <- top_DEGs_3$gene_name[top_DEGs_3$FDR <= 0.2 & top_DEGs_3$org == "Mm"]
+
+print("Significant DEGs at FDR <= 0.1: ")
+sig0.1_3
+print("Significant DEGs at FDR <= 0.2: ")
+sig0.2_3
+
+```
+
+
+```{r, gsea_3}
+# Remove rows with missing Entrez IDs
+top_DEGs_3 <- top_DEGs_3[!is.na(top_DEGs_3$entrez_id), ]
+data_sig_3 <- top_DEGs_3[top_DEGs_3$FDR < 0.2 & top_DEGs_3$org %in% "Mm",]
+# data_sig <- top_DEGs_3[top_DEGs_3$FDR2 < 0.1,]
+# kegg_results_sig <- kegga(data_sig$entrez_id, species = "Mm", covariate = top_DEGs_3$AveExpr, universe = top_DEGs_3$entrez_id, restrict.universe = T)
+up <- 
+ana_res_3 <- goana(de = data_sig_3$entrez_id, 
+                   species = "Mm",
+                   universe = top_DEGs_3$entrez_id, 
+                   covariate = top_DEGs_3$AveExpr,
+                   restrict.universe = T,
+                   geneid = top_DEGs_3$gene_name,
+                   convert = T)
+ana_res_3 <- ana_res_3[order(ana_res_3$P.DE), ]
+ana_res_3$percent <- ana_res_3$DE/ana_res_3$N * 100
+```
+
+
+```{r, graph_3}
+top_bp_3 <- ana_res_3[ana_res_3$N <= 550 & ana_res_3$N > 5 & ana_res_3$Ont == "BP" & ana_res_3$P.DE < 0.05,]
+# top_bp1 <- ana_res_3[ana_res_3$DE > 5 & ana_res_3$Ont == "BP" & ana_res_3$P.DE < 0.05,]
+
+ggplot(top_bp_3[1:30,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_3[31:60,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[31:60]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+```
+
+# 2 WT_Arep Vs 3 WT_TM
+
+```{r, warning=F, echo=T, message=F, chunk_4}
+res <- glmQLFTest(glmfit = fit, contrast = con1[ , "wt_Arep_vs_wt_tm"])
+top_DEGs_4 <- as.data.frame(topTags(res, n = Inf,  adjust.method = "BH"))
+colnames(top_DEGs_4) <- c("Geneid", "Chr", "Start", "End", "Strand", "Length" ,"gene_name", "orth", "org", "organ", "entrez_id", "logFC", "logCPM","F","PValue" ,"FDR")
+top_DEGs_4$FDR2 <- NA
+# top_DEGs_4$FDR2[which(top_DEGs_4$org=="TG")] <- p.adjust(top_DEGs_4$PValue[which(top_DEGs_4$org=="TG")], method="BH")
+# top_DEGs_4$FDR2[which(top_DEGs_4$org=="Hs")] <- p.adjust(top_DEGs_4$PValue[which(top_DEGs_4$org=="Hs")], method="BH")
+top_DEGs_4$FDR2[which(top_DEGs_4$org=="Mm")] <- p.adjust(top_DEGs_4$PValue[which(top_DEGs_4$org=="Mm")], method="BH")
+desired_order <- c("Mm", "Hs", "TG")
+top_DEGs_4$org <- factor(top_DEGs_4$org, levels = desired_order)
+top_DEGs_4 <- top_DEGs_4[order(top_DEGs_4$org), ]
+bb_size <- seq(from = plyr::round_any(min(na.omit(-log10(top_DEGs_4[["FDR2"]]))), .01, f = floor),
+               to = plyr::round_any(max(na.omit(-log10(top_DEGs_4[["FDR2"]]))), .01, f = ceiling),
+               length.out = 5)
+bb_color <- round(seq(from = min(na.omit(top_DEGs_4[["logCPM"]])),
+                      to = max(na.omit(top_DEGs_4[["logCPM"]])), length.out = 5))
+top_DEGs_4$sig <- ifelse(top_DEGs_4$FDR2 <= 0.1, "sig", "notS")
+desired_order <- c("no", "orth")
+top_DEGs_4$orth <- factor(top_DEGs_4$orth, levels = desired_order)
+top_DEGs_4 <- top_DEGs_4[order(top_DEGs_4$orth), ]
+yintm <- top_DEGs_4[which.max(top_DEGs_4[top_DEGs_4$sig == "sig" & top_DEGs_4$org == "Mm", ]$FDR2), "PValue"]
+
+top_DEGs_4 <- top_DEGs_4[top_DEGs_4$logCPM >= 0,]
+summary_label <- paste0(
+  "Significant(FDR < 0.1): ", dim(top_DEGs_4[top_DEGs_4$sig %in% "sig" & top_DEGs_4$org %in% "Mm", ])[[1]])
+
+# p <- 
+ggplot(top_DEGs_4[top_DEGs_4$org %in% "Mm", ], aes(x=logFC, y=-log10(PValue), fill=logCPM, cex=-log10(PValue), 
+                                                 label=gene_name))  +
+  # geom_hline(aes(yintercept = -log10(yintm), color = "black"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  geom_point(data = subset(top_DEGs_4, org =="Mm"), aes(color = orth), shape = 21) + 
+  # geom_point(data = subset(top_DEGs_4, org =="Hs"), aes(color = org), shape = 23) +
+  # geom_point(data = subset(top_DEGs_4, org =="TG"), shape = 24) +
+  scale_color_manual(values=c("no"="transparent","orth" ="red"), name="Ortholog", labels=c("Not 21 ortholog", "Human 21 ortholog")) +
+  ggnewscale::new_scale_color() +
+  # scale_color_manual(values=c("orth"="red","no"="black")) +
+  scale_fill_gradient2(low="blue", high="yellow3", mid = "green")+
+  scale_fill_gradientn(values=c(1, 0), colours=c("yellow3", "green", "blue"),
+                       limits = c(floor(min(na.omit(top_DEGs_4[["logCPM"]]))),
+                                  ceiling(max(na.omit(top_DEGs_4[["logCPM"]])))),
+                       breaks=bb_color) +
+  scale_x_symmetric() +
+  ggtitle("Volcano plot") +
+  ylab(paste0("-log10(PValue)")) +
+  annotate("text", 
+           x = max(top_DEGs_4$logFC, na.rm = TRUE) * 0.7,
+           y = max(-log10(top_DEGs_4$PValue), na.rm = TRUE) * 0.6,
+           label = summary_label, 
+           hjust = 1, vjust = 1,
+           size = 3, 
+           fontface = "italic",
+           color = "black") +
+  theme_bw() 
+
+# # 1 Significant genes
+# top_DEGs_4 <- top_DEGs_4[order(top_DEGs_4$FDR2),]
+# write.csv(top_DEGs_4, "../reports/rep1/T21-2WT_sigGenes.csv")
+# data_sig <- top_DEGs_4[top_DEGs_4$FDR2 < 0.2 & top_DEGs_4$org %in% "Mm",]
+
+top_DEGs_4$FDR <- top_DEGs_4$FDR2
+top_DEGs_4$FDR2 <- NULL
+sig0.1_3 <- top_DEGs_4$gene_name[top_DEGs_4$FDR <= 0.1 & top_DEGs_4$org == "Mm"]
+sig0.2_3 <- top_DEGs_4$gene_name[top_DEGs_4$FDR <= 0.2 & top_DEGs_4$org == "Mm"]
+
+print("Significant DEGs at FDR <= 0.1: ")
+sig0.1_3
+print("Significant DEGs at FDR <= 0.2: ")
+sig0.2_3
+
+```
+
+```{r, gsea_4}
+# Remove rows with missing Entrez IDs
+top_DEGs_4 <- top_DEGs_4[!is.na(top_DEGs_4$entrez_id), ]
+data_sig_4 <- top_DEGs_4[top_DEGs_4$FDR < 0.2 & top_DEGs_4$org %in% "Mm",]
+# data_sig <- top_DEGs_4[top_DEGs_4$FDR2 < 0.1,]
+# kegg_results_sig <- kegga(data_sig$entrez_id, species = "Mm", covariate = top_DEGs_4$AveExpr, universe = top_DEGs_4$entrez_id, restrict.universe = T)
+
+ana_res_4 <- goana(de = data_sig_4$entrez_id, 
+                   species = "Mm",
+                   universe = top_DEGs_4$entrez_id, 
+                   covariate = top_DEGs_4$AveExpr,
+                   restrict.universe = T,
+                   geneid = top_DEGs_4$gene_name,
+                   convert = T)
+ana_res_4 <- ana_res_4[order(ana_res_4$P.DE), ]
+ana_res_4$percent <- ana_res_4$DE/ana_res_4$N * 100
+```
+
+```{r, graph_4}
+top_bp_4 <- ana_res_4[ana_res_4$N <= 550 & ana_res_4$N > 5 & ana_res_4$Ont == "BP" & ana_res_4$P.DE < 0.05,]
+# top_bp1 <- ana_res_4[ana_res_4$DE > 5 & ana_res_4$Ont == "BP" & ana_res_4$P.DE < 0.05,]
+
+ggplot(top_bp_4[1:30,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_4[31:60,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[31:60]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+```
+
+# 5 Arep Vs 5 WT
+
+```{r, warning=F, echo=T, message=F, chunk_5}
+res <- glmQLFTest(glmfit = fit, contrast = con1[ , "Arep_vs_4wt"])
+top_DEGs_5 <- as.data.frame(topTags(res, n = Inf,  adjust.method = "BH"))
+colnames(top_DEGs_5) <- c("Geneid", "Chr", "Start", "End", "Strand", "Length" ,"gene_name", "orth", "org", "organ", "entrez_id", "logFC", "logCPM","F","PValue" ,"FDR")
+top_DEGs_5$FDR2 <- NA
+top_DEGs_5$FDR2[which(top_DEGs_5$org=="TG")] <- p.adjust(top_DEGs_5$PValue[which(top_DEGs_5$org=="TG")], method="BH")
+top_DEGs_5$FDR2[which(top_DEGs_5$org=="Hs")] <- p.adjust(top_DEGs_5$PValue[which(top_DEGs_5$org=="Hs")], method="BH")
+top_DEGs_5$FDR2[which(top_DEGs_5$org=="Mm")] <- p.adjust(top_DEGs_5$PValue[which(top_DEGs_5$org=="Mm")], method="BH")
+desired_order <- c("Mm", "Hs", "TG")
+top_DEGs_5$org <- factor(top_DEGs_5$org, levels = desired_order)
+top_DEGs_5 <- top_DEGs_5[order(top_DEGs_5$org), ]
+bb_size <- seq(from = plyr::round_any(min(na.omit(-log10(top_DEGs_5[["FDR2"]]))), .01, f = floor),
+               to = plyr::round_any(max(na.omit(-log10(top_DEGs_5[["FDR2"]]))), .01, f = ceiling),
+               length.out = 5)
+bb_color <- round(seq(from = min(na.omit(top_DEGs_5[["logCPM"]])),
+                      to = max(na.omit(top_DEGs_5[["logCPM"]])), length.out = 5))
+top_DEGs_5$sig <- ifelse(top_DEGs_5$FDR2 <= 0.1, "sig", "notS")
+desired_order <- c("no", "orth")
+top_DEGs_5$orth <- factor(top_DEGs_5$orth, levels = desired_order)
+top_DEGs_5 <- top_DEGs_5[order(top_DEGs_5$orth), ]
+yintm <- top_DEGs_5[which.max(top_DEGs_5[top_DEGs_5$sig == "sig" & top_DEGs_5$org == "Mm", ]$FDR2), "PValue"]
+
+top_DEGs_5 <- top_DEGs_5[top_DEGs_5$logCPM >= 0,]
+summary_label <- paste0(
+  "Significant(FDR < 0.1): ", dim(top_DEGs_5[top_DEGs_5$sig %in% "sig" & top_DEGs_5$org %in% "Mm", ])[[1]])
+
+# p <- 
+ggplot(top_DEGs_5[top_DEGs_5$org %in% "Mm", ], aes(x=logFC, y=-log10(PValue), fill=logCPM, cex=-log10(PValue), 
+                                                 label=gene_name))  +
+  geom_hline(aes(yintercept = -log10(yintm), color = "black"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  geom_point(data = subset(top_DEGs_5, org =="Mm"), aes(color = orth), shape = 21) + 
+  # geom_point(data = subset(top_DEGs_5, org =="Hs"), aes(color = org), shape = 23) +
+  # geom_point(data = subset(top_DEGs_5, org =="TG"), shape = 24) +
+  scale_color_manual(values=c("no"="transparent","orth" ="red"), name="Ortholog", labels=c("Not 21 ortholog", "Human 21 ortholog")) +
+  ggnewscale::new_scale_color() +
+  # scale_color_manual(values=c("orth"="red","no"="black")) +
+  scale_fill_gradient2(low="blue", high="yellow3", mid = "green")+
+  scale_fill_gradientn(values=c(1, 0), colours=c("yellow3", "green", "blue"),
+                       limits = c(floor(min(na.omit(top_DEGs_5[["logCPM"]]))),
+                                  ceiling(max(na.omit(top_DEGs_5[["logCPM"]])))),
+                       breaks=bb_color) +
+  scale_x_symmetric() +
+  ggtitle("Volcano plot") +
+  ylab(paste0("-log10(PValue)")) +
+  annotate("text", 
+           x = max(top_DEGs_5$logFC, na.rm = TRUE) * 0.7,
+           y = max(-log10(top_DEGs_5$PValue), na.rm = TRUE) * 0.6,
+           label = summary_label, 
+           hjust = 1, vjust = 1,
+           size = 3, 
+           fontface = "italic",
+           color = "black") +
+  theme_bw() 
+
+# # 1 Significant genes
+# top_DEGs_5 <- top_DEGs_5[order(top_DEGs_5$FDR2),]
+# write.csv(top_DEGs_5, "../reports/rep1/T21-2WT_sigGenes.csv")
+# data_sig <- top_DEGs_5[top_DEGs_5$FDR2 < 0.2 & top_DEGs_5$org %in% "Mm",]
+
+top_DEGs_5$FDR <- top_DEGs_5$FDR2
+top_DEGs_5$FDR2 <- NULL
+sig0.1_3 <- top_DEGs_5$gene_name[top_DEGs_5$FDR <= 0.1 & top_DEGs_5$org == "Mm"]
+sig0.2_3 <- top_DEGs_5$gene_name[top_DEGs_5$FDR <= 0.2 & top_DEGs_5$org == "Mm"]
+
+print("Significant DEGs at FDR <= 0.1: ")
+sig0.1_3
+print("Significant DEGs at FDR <= 0.2: ")
+sig0.2_3
+```
+
+```{r, gsea_5}
+# Remove rows with missing Entrez IDs
+top_DEGs_5 <- top_DEGs_5[!is.na(top_DEGs_5$entrez_id), ]
+data_sig_5 <- top_DEGs_5[top_DEGs_5$FDR < 0.2 & top_DEGs_5$org %in% "Mm",]
+# data_sig <- top_DEGs_5[top_DEGs_5$FDR2 < 0.1,]
+# kegg_results_sig <- kegga(data_sig$entrez_id, species = "Mm", covariate = top_DEGs_5$AveExpr, universe = top_DEGs_5$entrez_id, restrict.universe = T)
+
+ana_res_5 <- goana(de = data_sig_5$entrez_id, 
+                   species = "Mm",
+                   universe = top_DEGs_5$entrez_id, 
+                   covariate = top_DEGs_5$AveExpr,
+                   restrict.universe = T,
+                   geneid = top_DEGs_5$gene_name,
+                   convert = T)
+ana_res_5 <- ana_res_5[order(ana_res_5$P.DE), ]
+ana_res_5$percent <- ana_res_5$DE/ana_res_5$N * 100
+```
+
+```{r, graph_5}
+top_bp_5 <- ana_res_5[ana_res_5$N <= 550 & ana_res_5$N > 5 & ana_res_5$Ont == "BP" & ana_res_5$P.DE < 0.05,]
+# top_bp1 <- ana_res_5[ana_res_5$DE > 5 & ana_res_5$Ont == "BP" & ana_res_5$P.DE < 0.05,]
+
+ggplot(top_bp_5[1:30, ], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_5[31:60, ], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+```
+
+# 5 T21 Vs 5 WT
+
+```{r, warning=F, echo=T, message=F, chunk_6}
+res <- glmQLFTest(glmfit = fit, contrast = con1[ , "t21_vs_4wt"])
+top_DEGs_6 <- as.data.frame(topTags(res, n = Inf,  adjust.method = "BH"))
+colnames(top_DEGs_6) <- c("Geneid", "Chr", "Start", "End", "Strand", "Length" ,"gene_name", "orth", "org", "organ", "entrez_id", "logFC", "logCPM","F","PValue" ,"FDR")
+top_DEGs_6$FDR2 <- NA
+top_DEGs_6$FDR2[which(top_DEGs_6$org=="TG")] <- p.adjust(top_DEGs_6$PValue[which(top_DEGs_6$org=="TG")], method="BH")
+top_DEGs_6$FDR2[which(top_DEGs_6$org=="Hs")] <- p.adjust(top_DEGs_6$PValue[which(top_DEGs_6$org=="Hs")], method="BH")
+top_DEGs_6$FDR2[which(top_DEGs_6$org=="Mm")] <- p.adjust(top_DEGs_6$PValue[which(top_DEGs_6$org=="Mm")], method="BH")
+desired_order <- c("Mm", "Hs", "TG")
+top_DEGs_6$org <- factor(top_DEGs_6$org, levels = desired_order)
+top_DEGs_6 <- top_DEGs_6[order(top_DEGs_6$org), ]
+bb_size <- seq(from = plyr::round_any(min(na.omit(-log10(top_DEGs_6[["FDR2"]]))), .01, f = floor),
+               to = plyr::round_any(max(na.omit(-log10(top_DEGs_6[["FDR2"]]))), .01, f = ceiling),
+               length.out = 5)
+bb_color <- round(seq(from = min(na.omit(top_DEGs_6[["logCPM"]])),
+                      to = max(na.omit(top_DEGs_6[["logCPM"]])), length.out = 5))
+top_DEGs_6$sig <- ifelse(top_DEGs_6$FDR2 <= 0.1, "sig", "notS")
+desired_order <- c("no", "orth")
+top_DEGs_6$orth <- factor(top_DEGs_6$orth, levels = desired_order)
+top_DEGs_6 <- top_DEGs_6[order(top_DEGs_6$orth), ]
+yintm <- top_DEGs_6[which.max(top_DEGs_6[top_DEGs_6$sig == "sig" & top_DEGs_6$org == "Mm", ]$FDR2), "PValue"]
+
+top_DEGs_6 <- top_DEGs_6[top_DEGs_6$logCPM >= 0,]
+summary_label <- paste0(
+  "Significant(FDR < 0.1): ", dim(top_DEGs_6[top_DEGs_6$sig %in% "sig" & top_DEGs_6$org %in% "Mm", ])[[1]])
+
+# p <- 
+ggplot(top_DEGs_6[top_DEGs_6$org %in% "Mm", ], aes(x=logFC, y=-log10(PValue), fill=logCPM, cex=-log10(PValue), 
+                                                 label=gene_name))  +
+  # geom_hline(aes(yintercept = -log10(yintm), color = "black"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  geom_point(data = subset(top_DEGs_6, org =="Mm"), aes(color = orth), shape = 21) + 
+  # geom_point(data = subset(top_DEGs_6, org =="Hs"), aes(color = org), shape = 23) +
+  # geom_point(data = subset(top_DEGs_6, org =="TG"), shape = 24) +
+  scale_color_manual(values=c("no"="transparent","orth" ="red"), name="Ortholog", labels=c("Not 21 ortholog", "Human 21 ortholog")) +
+  ggnewscale::new_scale_color() +
+  # scale_color_manual(values=c("orth"="red","no"="black")) +
+  scale_fill_gradient2(low="blue", high="yellow3", mid = "green")+
+  scale_fill_gradientn(values=c(1, 0), colours=c("yellow3", "green", "blue"),
+                       limits = c(floor(min(na.omit(top_DEGs_6[["logCPM"]]))),
+                                  ceiling(max(na.omit(top_DEGs_6[["logCPM"]])))),
+                       breaks=bb_color) +
+  scale_x_symmetric() +
+  ggtitle("Volcano plot") +
+  ylab(paste0("-log10(PValue)")) +
+  annotate("text", 
+           x = max(top_DEGs_6$logFC, na.rm = TRUE) * 0.7,
+           y = max(-log10(top_DEGs_6$PValue), na.rm = TRUE) * 0.6,
+           label = summary_label, 
+           hjust = 1, vjust = 1,
+           size = 3, 
+           fontface = "italic",
+           color = "black") +
+  theme_bw() 
+
+ggplot(top_DEGs_6[top_DEGs_6$org %!in% "Mm", ], aes(x=logFC, y=-log10(PValue), fill=logCPM, cex=-log10(PValue), 
+                                                 label=gene_name))  +
+  # geom_hline(aes(yintercept = -log10(yintm), color = "black"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  # geom_point(data = subset(top_DEGs_6, org =="Mm"), aes(color = orth), shape = 21) + 
+  geom_point(data = subset(top_DEGs_6, org =="Hs"), aes(color = org), shape = 23) +
+  geom_point(data = subset(top_DEGs_6, org =="TG"), shape = 24) +
+  scale_color_manual(values=c("no"="transparent","orth" ="red"), name="Ortholog", labels=c("Not 21 ortholog", "Human 21 ortholog")) +
+  ggnewscale::new_scale_color() +
+  # scale_color_manual(values=c("orth"="red","no"="black")) +
+  scale_fill_gradient2(low="blue", high="yellow3", mid = "green")+
+  scale_fill_gradientn(values=c(1, 0), colours=c("yellow3", "green", "blue"),
+                       limits = c(floor(min(na.omit(top_DEGs_6[["logCPM"]]))),
+                                  ceiling(max(na.omit(top_DEGs_6[["logCPM"]])))),
+                       breaks=bb_color) +
+  scale_x_symmetric() +
+  ggtitle("Volcano plot") +
+  ylab(paste0("-log10(PValue)")) +
+  annotate("text", 
+           x = max(top_DEGs_6$logFC, na.rm = TRUE) * 0.7,
+           y = max(-log10(top_DEGs_6$PValue), na.rm = TRUE) * 0.6,
+           label = summary_label, 
+           hjust = 1, vjust = 1,
+           size = 3, 
+           fontface = "italic",
+           color = "black") +
+  theme_bw() 
+
+# # 1 Significant genes
+# top_DEGs_6 <- top_DEGs_6[order(top_DEGs_6$FDR2),]
+# write.csv(top_DEGs_6, "../reports/T21-2WT_sigGenes.csv")
+# data_sig <- top_DEGs_6[top_DEGs_6$FDR2 < 0.2 & top_DEGs_6$org %in% "Mm",]
+
+top_DEGs_6$FDR <- top_DEGs_6$FDR2
+top_DEGs_6$FDR2 <- NULL
+sig0.1_3 <- top_DEGs_6$gene_name[top_DEGs_6$FDR <= 0.1 & top_DEGs_6$org == "Mm"]
+sig0.2_3 <- top_DEGs_6$gene_name[top_DEGs_6$FDR <= 0.2 & top_DEGs_6$org == "Mm"]
+
+print("Significant DEGs at FDR <= 0.1: ")
+sig0.1_3
+print("Significant DEGs at FDR <= 0.2: ")
+sig0.2_3
+
+```
+
+```{r, gsea_6}
+# Remove rows with missing Entrez IDs
+top_DEGs_6 <- top_DEGs_6[!is.na(top_DEGs_6$entrez_id), ]
+data_sig_6 <- top_DEGs_6[top_DEGs_6$FDR < 0.1 & top_DEGs_6$org %in% "Mm",]
+# data_sig <- top_DEGs_6[top_DEGs_6$FDR2 < 0.1,]
+# kegg_results_sig <- kegga(data_sig$entrez_id, species = "Mm", covariate = top_DEGs_6$AveExpr, universe = top_DEGs_6$entrez_id, restrict.universe = T)
+
+ana_res_6 <- goana(de = data_sig_6$entrez_id, 
+                   species = "Mm",
+                   universe = top_DEGs_6$entrez_id, 
+                   covariate = top_DEGs_6$AveExpr,
+                   restrict.universe = T,
+                   geneid = top_DEGs_6$gene_name,
+                   convert = T)
+ana_res_6 <- ana_res_6[order(ana_res_6$P.DE), ]
+ana_res_6$percent <- ana_res_6$DE/ana_res_6$N * 100
+```
+
+```{r, graph_6}
+top_bp_6 <- ana_res_6[ana_res_6$N <= 550 & ana_res_6$N > 5 & ana_res_6$Ont == "BP" & ana_res_6$P.DE < 0.05,]
+# top_bp1 <- ana_res_6[ana_res_6$DE > 5 & ana_res_6$Ont == "BP" & ana_res_6$P.DE < 0.05,]
+
+ggplot(top_bp_6[1:30,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_6[31:60,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[31:60]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+```
+
+finalCon = ((Arep - WT_Arep) - (T21 - WT_TM)
+```{r, warning=F, echo=T, message=F, chunk_7}
+res <- glmQLFTest(glmfit = fit, contrast = con1[ , "finalCon"])
+top_DEGs_7 <- as.data.frame(topTags(res, n = Inf,  adjust.method = "BH"))
+colnames(top_DEGs_7) <- c("Geneid", "Chr", "Start", "End", "Strand", "Length" ,"gene_name", "orth", "org", "organ", "entrez_id", "logFC", "logCPM","F","PValue" ,"FDR")
+top_DEGs_7$FDR2 <- NA
+top_DEGs_7$FDR2[which(top_DEGs_7$org=="TG")] <- p.adjust(top_DEGs_7$PValue[which(top_DEGs_7$org=="TG")], method="BH")
+top_DEGs_7$FDR2[which(top_DEGs_7$org=="Hs")] <- p.adjust(top_DEGs_7$PValue[which(top_DEGs_7$org=="Hs")], method="BH")
+top_DEGs_7$FDR2[which(top_DEGs_7$org=="Mm")] <- p.adjust(top_DEGs_7$PValue[which(top_DEGs_7$org=="Mm")], method="BH")
+desired_order <- c("Mm", "Hs", "TG")
+top_DEGs_7$org <- factor(top_DEGs_7$org, levels = desired_order)
+top_DEGs_7 <- top_DEGs_7[order(top_DEGs_7$org), ]
+bb_size <- seq(from = plyr::round_any(min(na.omit(-log10(top_DEGs_7[["FDR2"]]))), .01, f = floor),
+               to = plyr::round_any(max(na.omit(-log10(top_DEGs_7[["FDR2"]]))), .01, f = ceiling),
+               length.out = 5)
+bb_color <- round(seq(from = min(na.omit(top_DEGs_7[["logCPM"]])),
+                      to = max(na.omit(top_DEGs_7[["logCPM"]])), length.out = 5))
+top_DEGs_7$sig <- ifelse(top_DEGs_7$FDR2 <= 0.1, "sig", "notS")
+desired_order <- c("no", "orth")
+top_DEGs_7$orth <- factor(top_DEGs_7$orth, levels = desired_order)
+top_DEGs_7 <- top_DEGs_7[order(top_DEGs_7$orth), ]
+yintm <- top_DEGs_7[which.max(top_DEGs_7[top_DEGs_7$sig == "sig", ]$FDR2), "PValue"] # & top_DEGs_7$org == "Mm"
+
+top_DEGs_7 <- top_DEGs_7[top_DEGs_7$logCPM >= 0,]
+summary_label <- paste0(
+  "Significant(FDR < 0.1): ", dim(top_DEGs_7[top_DEGs_7$sig %in% "sig" & top_DEGs_7$org %in% "Mm", ])[[1]])
+
+# p <- 
+ggplot(top_DEGs_7, aes(x=logFC, y=-log10(PValue), fill=logCPM, cex=-log10(PValue), #[top_DEGs_7$org %in% "Mm", ]
+                                                 label=gene_name))  +
+  # geom_hline(aes(yintercept = -log10(yintm), color = "black"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  geom_point(data = subset(top_DEGs_7, org =="Mm"), aes(color = orth), shape = 21) + 
+  geom_point(data = subset(top_DEGs_7, org =="Hs"), aes(color = org), shape = 23) +
+  geom_point(data = subset(top_DEGs_7, org =="TG"), shape = 24) +
+  scale_color_manual(values=c("no"="transparent","orth" ="red"), name="Ortholog", labels=c("Not 21 ortholog", "Human 21 ortholog")) +
+  ggnewscale::new_scale_color() +
+  # scale_color_manual(values=c("orth"="red","no"="black")) +
+  scale_fill_gradient2(low="blue", high="yellow3", mid = "green")+
+  scale_fill_gradientn(values=c(1, 0), colours=c("yellow3", "green", "blue"),
+                       limits = c(floor(min(na.omit(top_DEGs_7[["logCPM"]]))),
+                                  ceiling(max(na.omit(top_DEGs_7[["logCPM"]])))),
+                       breaks=bb_color) +
+  scale_x_symmetric() +
+  ggtitle("Volcano plot") +
+  ylab(paste0("-log10(PValue)")) +
+  annotate("text", 
+           x = max(top_DEGs_7$logFC, na.rm = TRUE) * 0.7,
+           y = max(-log10(top_DEGs_7$PValue), na.rm = TRUE) * 0.6,
+           label = summary_label, 
+           hjust = 1, vjust = 1,
+           size = 3, 
+           fontface = "italic",
+           color = "black") +
+  theme_bw() 
+
+# # 1 Significant genes
+# top_DEGs_7 <- top_DEGs_7[order(top_DEGs_7$FDR2),]
+# write.csv(top_DEGs_7, "../reports/rep1/T21-2WT_sigGenes.csv")
+# data_sig <- top_DEGs_7[top_DEGs_7$FDR2 < 0.2 & top_DEGs_7$org %in% "Mm",]
+
+top_DEGs_7$FDR <- top_DEGs_7$FDR2
+top_DEGs_7$FDR2 <- NULL
+sig0.1_3 <- top_DEGs_7$gene_name[top_DEGs_7$FDR <= 0.1 & top_DEGs_7$org == "Mm"]
+sig0.2_3 <- top_DEGs_7$gene_name[top_DEGs_7$FDR <= 0.2 & top_DEGs_7$org == "Mm"]
+
+print("Significant DEGs at FDR <= 0.1: ")
+sig0.1_3
+print("Significant DEGs at FDR <= 0.2: ")
+sig0.2_3
+
+```
+
+areplit_vs_dislit = (Arep + WT_Arep) - (T21 + WT_TM)
+
+```{r, warning=F, echo=T, message=F, chunk_8}
+res <- glmQLFTest(glmfit = fit, contrast = con1[ , "areplit_vs_dislit"])
+top_DEGs_8 <- as.data.frame(topTags(res, n = Inf,  adjust.method = "BH"))
+colnames(top_DEGs_8) <- c("Geneid", "Chr", "Start", "End", "Strand", "Length" ,"gene_name", "orth", "org", "organ", "entrez_id", "logFC", "logCPM","F","PValue" ,"FDR")
+top_DEGs_8$FDR2 <- NA
+top_DEGs_8$FDR2[which(top_DEGs_8$org=="TG")] <- p.adjust(top_DEGs_8$PValue[which(top_DEGs_8$org=="TG")], method="BH")
+top_DEGs_8$FDR2[which(top_DEGs_8$org=="Hs")] <- p.adjust(top_DEGs_8$PValue[which(top_DEGs_8$org=="Hs")], method="BH")
+top_DEGs_8$FDR2[which(top_DEGs_8$org=="Mm")] <- p.adjust(top_DEGs_8$PValue[which(top_DEGs_8$org=="Mm")], method="BH")
+desired_order <- c("Mm", "Hs", "TG")
+top_DEGs_8$org <- factor(top_DEGs_8$org, levels = desired_order)
+top_DEGs_8 <- top_DEGs_8[order(top_DEGs_8$org), ]
+bb_size <- seq(from = plyr::round_any(min(na.omit(-log10(top_DEGs_8[["FDR2"]]))), .01, f = floor),
+               to = plyr::round_any(max(na.omit(-log10(top_DEGs_8[["FDR2"]]))), .01, f = ceiling),
+               length.out = 5)
+bb_color <- round(seq(from = min(na.omit(top_DEGs_8[["logCPM"]])),
+                      to = max(na.omit(top_DEGs_8[["logCPM"]])), length.out = 5))
+top_DEGs_8$sig <- ifelse(top_DEGs_8$FDR2 <= 0.1, "sig", "notS")
+desired_order <- c("no", "orth")
+top_DEGs_8$orth <- factor(top_DEGs_8$orth, levels = desired_order)
+top_DEGs_8 <- top_DEGs_8[order(top_DEGs_8$orth), ]
+yintm <- top_DEGs_8[which.max(top_DEGs_8[top_DEGs_8$sig == "sig"  & top_DEGs_8$org == "Mm", ]$FDR2), "PValue"] # & top_DEGs_8$org == "Mm"
+yinth <- top_DEGs_8[which.max(top_DEGs_8[top_DEGs_8$sig == "sig"  & top_DEGs_8$org == "Hs", ]$FDR2), "PValue"] # & top_DEGs_8$org == "Mm"
+top_DEGs_8 <- top_DEGs_8[top_DEGs_8$logCPM >= 0,]
+summary_label <- paste0(
+  "Significant(FDR < 0.1): ", dim(top_DEGs_8[top_DEGs_8$sig %in% "sig" & top_DEGs_8$org %in% "Mm", ])[[1]])
+
+# p <- 
+ggplot(top_DEGs_8, aes(x=logFC, y=-log10(PValue), fill=logCPM, cex=-log10(PValue), #[top_DEGs_8$org %in% "Mm", ]
+                                                 label=gene_name))  +
+  geom_hline(aes(yintercept = -log10(yintm), color = "black"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  # geom_hline(aes(yintercept = -log10(yinth), color = "red"), alpha = 0.75, linetype = "81", linewidth = .5) +
+  geom_point(data = subset(top_DEGs_8, org =="Mm"), aes(color = orth), shape = 21) + 
+  geom_point(data = subset(top_DEGs_8, org =="Hs"), aes(color = org), shape = 23) +
+  geom_point(data = subset(top_DEGs_8, org =="TG"), shape = 24) +
+  scale_color_manual(values=c("no"="transparent","orth" ="red"), name="Ortholog", labels=c("Not 21 ortholog", "Human 21 ortholog")) +
+  ggnewscale::new_scale_color() +
+  # scale_color_manual(values=c("orth"="red","no"="black")) +
+  scale_fill_gradient2(low="blue", high="yellow3", mid = "green")+
+  scale_fill_gradientn(values=c(1, 0), colours=c("yellow3", "green", "blue"),
+                       limits = c(floor(min(na.omit(top_DEGs_8[["logCPM"]]))),
+                                  ceiling(max(na.omit(top_DEGs_8[["logCPM"]])))),
+                       breaks=bb_color) +
+  scale_x_symmetric() +
+  ggtitle("Volcano plot") +
+  ylab(paste0("-log10(PValue)")) +
+  annotate("text", 
+           x = max(top_DEGs_8$logFC, na.rm = TRUE) * 0.7,
+           y = max(-log10(top_DEGs_8$PValue), na.rm = TRUE) * 0.6,
+           label = summary_label, 
+           hjust = 1, vjust = 1,
+           size = 3, 
+           fontface = "italic",
+           color = "black") +
+  theme_bw() 
+
+# # 1 Significant genes
+# top_DEGs_8 <- top_DEGs_8[order(top_DEGs_8$FDR2),]
+# write.csv(top_DEGs_8, "../reports/rep1/T21-2WT_sigGenes.csv")
+# data_sig <- top_DEGs_8[top_DEGs_8$FDR2 < 0.2 & top_DEGs_8$org %in% "Mm",]
+
+top_DEGs_8$FDR <- top_DEGs_8$FDR2
+top_DEGs_8$FDR2 <- NULL
+sig0.1_3 <- top_DEGs_8$gene_name[top_DEGs_8$FDR <= 0.1 & top_DEGs_8$org == "Mm"]
+sig0.2_3 <- top_DEGs_8$gene_name[top_DEGs_8$FDR <= 0.2 & top_DEGs_8$org == "Mm"]
+
+print("Significant DEGs at FDR <= 0.1: ")
+sig0.1_3
+print("Significant DEGs at FDR <= 0.2: ")
+sig0.2_3
+
+```
+
+
+```{r, gsea_7}
+# Remove rows with missing Entrez IDs
+top_DEGs_8 <- top_DEGs_8[!is.na(top_DEGs_8$entrez_id), ]
+data_sig_8 <- top_DEGs_8[top_DEGs_8$FDR < 0.2 & top_DEGs_8$org %in% "Mm",]
+# data_sig <- top_DEGs_8[top_DEGs_8$FDR2 < 0.1,]
+# kegg_results_sig <- kegga(data_sig$entrez_id, species = "Mm", covariate = top_DEGs_8$AveExpr, universe = top_DEGs_8$entrez_id, restrict.universe = T)
+
+ana_res_8 <- goana(de = data_sig_8$entrez_id, 
+                   species = "Mm",
+                   universe = top_DEGs_8$entrez_id, 
+                   covariate = top_DEGs_8$AveExpr,
+                   restrict.universe = T,
+                   geneid = top_DEGs_8$gene_name,
+                   convert = T)
+ana_res_8 <- ana_res_8[order(ana_res_8$P.DE), ]
+ana_res_8$percent <- ana_res_8$DE/ana_res_8$N * 100
+```
+
+```{r, graph_8}
+top_bp_8 <- ana_res_8[ana_res_8$N <= 550 & ana_res_8$N > 5 & ana_res_8$Ont == "BP" & ana_res_8$P.DE < 0.05,]
+# top_bp1 <- ana_res_8[ana_res_8$DE > 5 & ana_res_8$Ont == "BP" & ana_res_8$P.DE < 0.05,]
+
+ggplot(top_bp_8[1:30,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[1:30]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+
+ggplot(top_bp_8[31:60,], aes(x = reorder(Term, -log10(P.DE)), y = -log10(P.DE))) +
+  geom_point(aes(size = percent), color = "darkred") +
+  coord_flip() +
+  labs(title = "Top Enriched GO Terms: BP[31:60]", y = "-log10(P.DE)", x = "percent") +
+  theme_minimal()
+```
+
+
+```{r}
+
+```
+
+Venndiagram:
+
+```{r}
+# library(VennDiagram)
+# library(ggvenn)
+# library(ggVennDiagram)
+# t21_4WT <- c("Ucp2","Cdc123","Sec61a2", "Sspn", "Anln", "Cdkl3", "mt-Nd4l", "Ddit4","Nudt19", "L3mbtl1", "Sox8", "Enpp6", "Gm16701", "Nudt5", "Pnrc1", "Cacng6", "Gamt", "Emc10", "Mrps14", "Cyp11a1", "Gm9801", "Selenov", "Pnrc2", "Olig1")
+# Arep_WT <- c("Cdc123", "Nudt5", "Sec61a2")
+# geneList <- list(t21_4WT = t21_4WT, Arep_WT = Arep_WT)
+# venn_data <- calculate.overlap(geneList)
+# venn_data$a1
+# venn_data$a2
+# venn_data$a3
+# 
+# library(eulerr)
+# fit <- euler(list(t21_4WT = t21_4WT, Arep_WT = Arep_WT))
+# only_A <- setdiff(t21_4WT, Arep_WT)
+# only_B <- setdiff(Arep_WT, t21_4WT)
+# both   <- intersect(t21_4WT, Arep_WT)
+# 
+# 
+# a <- plot(fit, labels = TRUE, quantities = TRUE)
+# grid.text(paste(only_A, collapse = "\n"), x = 0.3, y = 0.6, gp = gpar(fontsize = 10))
+# grid.text(paste(only_B, collapse = "\n"), x = 0.9, y = 0.6, gp = gpar(fontsize = 10))
+# grid.text(paste(both, collapse = "\n"),   x = 0.5, y = 0.5, gp = gpar(fontsize = 10, fontface = "italic"))
+
+```
+
+
+```{r}
+sessionInfo()
+```
